@@ -222,6 +222,26 @@ La variable d'environnement `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache` a le même e
 - Les bibliothèques vont dans `build/<préréglage>/lib` et les exécutables dans `build/<préréglage>/bin`. Écrits dans les répertoires qui reflètent `src/`, ils empêchaient par intermittence le stockage de quelques unités avec Clang ([cppmcache#140](https://github.com/ambroise-leclerc/cppmcache/issues/140)).
 - La recherche de ccache par mddlog est désactivée : elle remplaçait le lanceur du projet.
 
+**Mesures** du 2026-12-16, en secondes : médiane (minimum–maximum) de 5 exécutions, même code source. A : outillage antérieur ; B : outillage à jour ; C : cppmcache, cache vide ; D : cppmcache, cache rempli. Détail dans [#139](https://github.com/camille-martin-paris/clepsydre/issues/139).
+
+Durée totale des tâches, restauration et enregistrement du cache compris :
+
+| Tâche | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| `build (gcc-16.1, asan-ubsan)` | 410 (406–475) | 461 (403–629) | 444 (345–609) | 338 (332–508) |
+| `build (gcc-16.1, debug)` | 128 (122–198) | 126 (116–219) | 157 (131–236) | 90 (85–140) |
+| `build (gcc-16.1, tsan)` | 277 (270–429) | 268 (264–461) | 424 (281–459) | 218 (206–373) |
+| `build (clang-20, asan-ubsan)` | 247 (238–412) | 294 (235–401) | 261 (248–333) | 226 (199–341) |
+| `build (clang-20, debug)` | 184 (110–232) | 218 (107–230) | 130 (127–257) | 88 (79–167) |
+| `build (clang-20, tsan)` | 308 (299–395) | 306 (304–440) | 324 (290–468) | 275 (266–351) |
+| `coverage` | 136 (116–240) | 124 (115–231) | 120 (110–229) | 144 (116–231) |
+| `clang-tidy` | 827 (716–1119) | 718 (695–805) | 1118 (658–1169) | 697 (657–1060) |
+| **Workflow** | 827 (716–1119) | 718 (695–805) | 1118 (658–1169) | 697 (657–1060) |
+
+- Cache rempli, l'étape de compilation des tâches `build` passe de 41–87 s (médianes de B) à 3–4 s ; les 108 unités sont servies par le cache.
+- Remplir le cache ajoute environ 15 s d'enregistrement par tâche.
+- La durée du workflow est celle de `clang-tidy`, dont l'analyse n'est pas mise en cache : l'écart entre B et D y est inférieur à la dispersion des mesures.
+
 **Limites** :
 
 - cppmcache se déclare au stade de prototype et n'est pas qualifié ([#89](https://github.com/camille-martin-paris/clepsydre/issues/89)). Contrôle fait le 2026-12-16 avec Clang 20, en Debug : les 108 fichiers objets servis par le cache étaient identiques à ceux d'une compilation sans cache ; 39 BMI différaient, sans effet sur les objets.

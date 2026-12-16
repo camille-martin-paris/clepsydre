@@ -116,6 +116,11 @@ jobs:
           cache-key: ${{ matrix.variant.name }}
           base-directory: ""
           max-size: 500M
+      # Les compteurs sont enregistrés avec le cache : sans remise à zéro, ils cumuleraient les
+      # exécutions précédentes.
+      - name: Compteurs du cache
+        if: steps.cppmcache.outcome == 'success'
+        run: cppmcache -z
       - name: Configuration
         id: configure
         run: >
@@ -286,6 +291,11 @@ jobs:
           cache-key: clang-tidy
           base-directory: ""
           max-size: 500M
+      # Les compteurs sont enregistrés avec le cache : sans remise à zéro, ils cumuleraient les
+      # exécutions précédentes.
+      - name: Compteurs du cache
+        if: steps.cppmcache.outcome == 'success'
+        run: cppmcache -z
       - name: Configuration
         run: >
           cmake -S . -B build/tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug
