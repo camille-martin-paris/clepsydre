@@ -29,3 +29,13 @@ endblock()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(mddlog PRIVATE -Wno-error=deprecated-declarations)
 endif()
+
+# Clang 20 plante par intermittence en produisant le code de mddlog/Log.cppm avec les informations
+# de débogage complètes (erreur de segmentation dans AsmPrinter ; environ 70 % des compilations
+# avec -fsanitize=thread, 4 % sans sanitizer). Pour cette seule unité, seules les tables de lignes
+# sont produites : les piles d'appels restent lisibles (docs/development/build.md).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 21)
+    set_source_files_properties("${mddlog_SOURCE_DIR}/include/mddlog/Log.cppm"
+        TARGET_DIRECTORY mddlog
+        PROPERTIES COMPILE_OPTIONS "-gline-tables-only")
+endif()
