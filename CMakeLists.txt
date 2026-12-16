@@ -26,6 +26,13 @@ project(Clepsydre
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(ClepsydreToolchain)
+
+# Bibliothèques et exécutables hors des répertoires qui reflètent src/ et tests/ : cppmcache y
+# surveille l'apparition d'en-têtes, et renonce à stocker une unité si l'édition de liens y écrit
+# pendant sa compilation (docs/development/build.md, « Cache de compilation »).
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 include(ClepsydreDependencies)
 
 add_subdirectory(src)
