@@ -105,7 +105,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       # La clé de l'action distingue les compilateurs, pas les variantes. Chemins identiques d'une
       # exécution à l'autre dans les conteneurs : aucune réécriture (base-directory vide).
+      # Le cache est facultatif : si l'installation échoue, la tâche compile sans lui.
       - uses: ambroise-leclerc/cppmcache@f5257332b8b1dd3b8d12bcce53b755c6956f606c # v0.7.0
+        id: cppmcache
+        continue-on-error: true
         with:
           version: ${{ env.CPPMCACHE_VERSION }}
           sha256sums: ${{ env.CPPMCACHE_SHA256SUMS }}
@@ -118,7 +121,7 @@ jobs:
         run: >
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }}
-          -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.cppmcache.outcome == 'success' && 'cppmcache' || '' }}
           -DCLEPSYDRE_SANITIZERS=${{ matrix.variant.sanitizers }}
       - name: Compilation
         id: compile
@@ -272,7 +275,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       # La clé de l'action distingue les compilateurs, pas les variantes. Chemins identiques d'une
       # exécution à l'autre dans les conteneurs : aucune réécriture (base-directory vide).
+      # Le cache est facultatif : si l'installation échoue, la tâche compile sans lui.
       - uses: ambroise-leclerc/cppmcache@f5257332b8b1dd3b8d12bcce53b755c6956f606c # v0.7.0
+        id: cppmcache
+        continue-on-error: true
         with:
           version: ${{ env.CPPMCACHE_VERSION }}
           sha256sums: ${{ env.CPPMCACHE_SHA256SUMS }}
@@ -283,7 +289,7 @@ jobs:
       - name: Configuration
         run: >
           cmake -S . -B build/tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_CXX_COMPILER=clang++-20 -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
+          -DCMAKE_CXX_COMPILER=clang++-20 -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.cppmcache.outcome == 'success' && 'cppmcache' || '' }}
           -DCLEPSYDRE_CLANG_TIDY=ON
       - name: Analyse statique
         run: cmake --build build/tidy

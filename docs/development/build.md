@@ -214,6 +214,7 @@ La variable d'environnement `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache` a le même e
 
 - **Preuves sans cache** : une poussée sur `develop` ou `main` compile chaque unité (`CPPMCACHE_RECACHE=1`) ; aucun objet de ses binaires ne vient du cache. `develop` enregistre ensuite le résultat, que les pull requests lisent sans rien enregistrer. Les essais d'une pull request peuvent donc porter sur des objets du cache ; ceux de `develop`, après la fusion, jamais. La couverture est toujours mesurée sur un build sans cache.
 - **Conteneurs** : l'action demande `curl`, absent de l'image `ubuntu:26.04` et donc ajouté aux paquets. Le dépôt y est toujours au même chemin : la réécriture des chemins (`base-directory`) est désactivée, et les commandes de compilation ne sont pas modifiées.
+- **Panne** : le cache est facultatif. Si l'action échoue (téléchargement impossible, empreinte différente), la tâche compile sans cache au lieu d'échouer.
 - **Statistiques** : `cppmcache -s` figure dans le résumé et dans le journal de chaque tâche.
 
 **Réglages du build pour le cache** :
