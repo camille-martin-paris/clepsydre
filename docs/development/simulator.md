@@ -185,8 +185,8 @@ Ces résultats illustrent le modèle. Ils ne valent pas mesure du dispositif.
 
 ```sh
 cmake --build --preset gcc
-build/gcc/src/sim_console/clepsydre-sim                              # commandes au clavier
-build/gcc/src/sim_console/clepsydre-sim examples/sim/occlusion-bolus.txt   # scénario
+build/gcc/bin/clepsydre-sim                              # commandes au clavier
+build/gcc/bin/clepsydre-sim examples/sim/occlusion-bolus.txt   # scénario
 ```
 
 « aide » liste les commandes ; « verifie liste » liste les grandeurs vérifiables. En mode scénario, chaque ligne est recopiée, et l'exécution s'arrête à la première erreur, de commande ou de lecture du scénario (code de sortie 2), ou à la première vérification échouée (code 1).

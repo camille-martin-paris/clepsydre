@@ -17,6 +17,9 @@ FetchContent_Declare(mddlog
 block()
     set(MDDLOG_BUILD_TESTS OFF)
     set(MDDLOG_BUILD_EXAMPLES OFF)
+    # Sans cela, mddlog remplace par ccache, s'il le trouve, le lanceur choisi pour le projet
+    # (docs/development/build.md, « Cache de compilation »).
+    set(ENABLE_CACHE OFF)
     # mddlog n'est pas analysé par les outils de qualité du projet : il a les siens (SOUP).
     set(CMAKE_CXX_CLANG_TIDY "")
     FetchContent_MakeAvailable(mddlog)

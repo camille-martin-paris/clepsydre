@@ -20,6 +20,13 @@ env:
   NINJA_SHA256: 5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6
   # Instantané de l'archive Ubuntu dont proviennent les paquets apt (tools/ci/apt-install.sh).
   APT_SNAPSHOT: "20261210T000000Z"
+  # Cache de compilation (docs/development/build.md, « Cache de compilation ») : ligne de
+  # SHA256SUMS de la version, contrôlée par l'action avant l'extraction.
+  CPPMCACHE_VERSION: "0.7.0"
+  CPPMCACHE_SHA256SUMS: ce61c89a2668ac028ca5fe4f700519997721a3dd05652e2f603096b1436fa659  cppmcache-0.7.0-linux-x86_64.tar.gz
+  # Une poussée sur develop ou main compile tout et remplace les entrées du cache : ses binaires
+  # ne viennent jamais du cache. Seules les pull requests lisent ce que develop a enregistré.
+  CPPMCACHE_RECACHE: ${{ github.event_name == 'push' && '1' || '0' }}
   # clang-format est installé depuis le verrou tools/requirements/clang-format.txt.
   PYTHON_VERSION: "3.12.16"
 
@@ -43,7 +50,7 @@ jobs:
           - name: clang-20
             image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             cxx: clang++-20
-            apt: cmake ninja-build clang-20 clang-tools-20 libclang-rt-20-dev
+            apt: cmake curl ninja-build clang-20 clang-tools-20 libclang-rt-20-dev
         variant:
           - { name: debug, sanitizers: "" }
           - { name: asan-ubsan, sanitizers: "address,undefined" }
@@ -96,11 +103,22 @@ jobs:
             echo '```'
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
+      # La clé de l'action distingue les compilateurs, pas les variantes. Chemins identiques d'une
+      # exécution à l'autre dans les conteneurs : aucune réécriture (base-directory vide).
+      - uses: ambroise-leclerc/cppmcache@f5257332b8b1dd3b8d12bcce53b755c6956f606c # v0.7.0
+        with:
+          version: ${{ env.CPPMCACHE_VERSION }}
+          sha256sums: ${{ env.CPPMCACHE_SHA256SUMS }}
+          compiler: ${{ matrix.compiler.cxx }}
+          cache-key: ${{ matrix.variant.name }}
+          base-directory: ""
+          max-size: 500M
       - name: Configuration
         id: configure
         run: >
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
           -DCLEPSYDRE_SANITIZERS=${{ matrix.variant.sanitizers }}
       - name: Compilation
         id: compile
@@ -122,6 +140,10 @@ jobs:
             echo "| Compilation | ${{ steps.compile.outcome }} |"
             echo "| Édition de liens | ${{ steps.link.outcome }} |"
             echo "| Tests | ${{ steps.test.outcome }} |"
+            echo
+            echo '```'
+            cppmcache -s | tee /dev/stderr || true
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Couverture du code de classe C (tools/coverage.py) : 100 % des régions et des branches,
@@ -220,7 +242,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     env:
-      APT_PACKAGES: cmake ninja-build clang-20 clang-tools-20 clang-tidy-20
+      APT_PACKAGES: cmake curl ninja-build clang-20 clang-tools-20 clang-tidy-20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,12 +270,32 @@ jobs:
             echo '```'
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
+      # La clé de l'action distingue les compilateurs, pas les variantes. Chemins identiques d'une
+      # exécution à l'autre dans les conteneurs : aucune réécriture (base-directory vide).
+      - uses: ambroise-leclerc/cppmcache@f5257332b8b1dd3b8d12bcce53b755c6956f606c # v0.7.0
+        with:
+          version: ${{ env.CPPMCACHE_VERSION }}
+          sha256sums: ${{ env.CPPMCACHE_SHA256SUMS }}
+          compiler: clang++-20
+          cache-key: clang-tidy
+          base-directory: ""
+          max-size: 500M
       - name: Configuration
         run: >
           cmake -S . -B build/tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_CXX_COMPILER=clang++-20 -DCLEPSYDRE_CLANG_TIDY=ON
+          -DCMAKE_CXX_COMPILER=clang++-20 -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
+          -DCLEPSYDRE_CLANG_TIDY=ON
       - name: Analyse statique
         run: cmake --build build/tidy
+      - name: Résumé
+        if: always()
+        run: |
+          {
+            echo "### clang-tidy"
+            echo '```'
+            cppmcache -s | tee /dev/stderr || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   licences:
     runs-on: ubuntu-24.04

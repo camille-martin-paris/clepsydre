@@ -145,6 +145,7 @@ Chaque dépendance du build et de la CI est épinglée par **révision complète
 | Image de conteneur (dont `fsfe/reuse:6.3.0` pour la tâche `licences`) | Empreinte SHA-256 | `.github/workflows/` |
 | Paquets apt (image `ubuntu:26.04`) | Instantané daté de l'archive Ubuntu (`APT_SNAPSHOT`), installé par [`tools/ci/apt-install.sh`](../../tools/ci/apt-install.sh) ; aucun appel direct à `apt` | `ci.yml` |
 | Archive téléchargée (CMake, Ninja) | Version exacte ; SHA-256 vérifié par `sha256sum --check` dans le même pas | `ci.yml` |
+| cppmcache ([Cache de compilation](#cache-de-compilation)) | Action par commit complet ; version exacte et SHA-256 de l'archive, contrôlé par l'action avant l'extraction | `ci.yml` |
 | Outils Python (clang-format) | Verrou donnant la version exacte et les empreintes de toutes les dépendances, installé par `pip --require-hashes --only-binary=:all:` | [`tools/requirements/`](../../tools/requirements/) |
 | Python des tâches | Version complète X.Y.Z dans `actions/setup-python` | `.github/workflows/` |
 | Dépendance CMake (`FetchContent`, `ExternalProject`) | `GIT_TAG` de commit complet ou `URL_HASH SHA256` ; aujourd'hui mddlog seul ([Bibliothèques tierces](#bibliothèques-tierces)) | [`cmake/ClepsydreDependencies.cmake`](../../cmake/ClepsydreDependencies.cmake) |
@@ -189,6 +190,42 @@ L'instantané n'est servi qu'en HTTPS, et l'image de base n'a pas de certificats
 - **Empreinte** : si GitHub régénérait l'archive avec une autre empreinte, la configuration échouerait sur la vérification, sans rien construire. L'empreinte se relève alors sur une archive vérifiée par rapport au commit, dans une pull request dédiée.
 - **Avertissement toléré des adaptateurs** : avec Clang et libstdc++, les adaptateurs de mddlog 0.3.0 (`SinkRegistry`) appellent `std::atomic_load_explicit` sur un `shared_ptr`, déprécié en C++20, et ne masquent cet avertissement que pour GCC et MSVC ; avec `-Werror`, leur compilation échoue. Pour la seule cible `mddlog`, et avec Clang seulement, cet avertissement (`-Wdeprecated-declarations`) reste affiché mais n'est plus une erreur ; tous les autres restent des erreurs. Le journal d'audit du simulateur n'emploie pas `SinkRegistry`. L'anomalie est signalée en amont ([mddlog#150](https://github.com/ambroise-leclerc/mddlog/issues/150), suivi par [#50](https://github.com/camille-martin-paris/clepsydre/issues/50)) ; la dérogation sera retirée avec sa correction.
 - **Plantage de Clang 20 sur `Log.cppm`** : Clang 20.1.8 s'arrête par intermittence sur une erreur de segmentation (`AsmPrinter::emitXXStructorList`) en produisant le code de cette unité de mddlog avec les informations de débogage complètes. Mesuré le 2026-12-16 dans l'image de la CI : 56 compilations sur 80 avec ThreadSanitizer, 3 sur 100 sans sanitizer ; aucune sur 410 (Debug, ASan et UBSan, TSan) quand l'unité ne produit que les tables de lignes (`-gline-tables-only`). Cette option est donc posée sur cette seule unité, avec Clang 20 seulement ; les piles d'appels gardent fichiers et lignes. La cause, dans Clang, n'est pas établie.
+
+## Cache de compilation
+
+[cppmcache](https://github.com/ambroise-leclerc/cppmcache) 0.7.0 est un cache de compilation qui prend en charge les modules C++ : il restitue l'objet et le BMI d'une unité dont aucune entrée n'a changé ([#139](https://github.com/camille-martin-paris/clepsydre/issues/139)). C'est un outil de build, sous GPL-3.0-or-later, non incorporé au logiciel. Il est facultatif : sans lui, le build est le même.
+
+**En local** :
+
+```bash
+cmake --preset gcc -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
+cppmcache -s    # succès, échecs et leurs motifs
+```
+
+La variable d'environnement `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache` a le même effet sur une première configuration. Avec GCC, utiliser CMake 4.3 : jusqu'à la 4.2, le module `std` ne passe pas par le lanceur.
+
+**En CI** :
+
+| Tâche | Cache | Motif |
+| --- | --- | --- |
+| `build` | Oui, un cache par compilateur et par variante | |
+| `clang-tidy` | Oui, pour la compilation seule | L'analyse est toujours exécutée |
+| `coverage` | Non | cppmcache 0.7.0 ne prend pas en charge `-fprofile-instr-generate` ([cppmcache#141](https://github.com/ambroise-leclerc/cppmcache/issues/141)) |
+
+- **Preuves sans cache** : une poussée sur `develop` ou `main` compile chaque unité (`CPPMCACHE_RECACHE=1`) ; aucun objet de ses binaires ne vient du cache. `develop` enregistre ensuite le résultat, que les pull requests lisent sans rien enregistrer. Les essais d'une pull request peuvent donc porter sur des objets du cache ; ceux de `develop`, après la fusion, jamais. La couverture est toujours mesurée sur un build sans cache.
+- **Conteneurs** : l'action demande `curl`, absent de l'image `ubuntu:26.04` et donc ajouté aux paquets. Le dépôt y est toujours au même chemin : la réécriture des chemins (`base-directory`) est désactivée, et les commandes de compilation ne sont pas modifiées.
+- **Statistiques** : `cppmcache -s` figure dans le résumé et dans le journal de chaque tâche.
+
+**Réglages du build pour le cache** :
+
+- Les bibliothèques vont dans `build/<préréglage>/lib` et les exécutables dans `build/<préréglage>/bin`. Écrits dans les répertoires qui reflètent `src/`, ils empêchaient par intermittence le stockage de quelques unités avec Clang ([cppmcache#140](https://github.com/ambroise-leclerc/cppmcache/issues/140)).
+- La recherche de ccache par mddlog est désactivée : elle remplaçait le lanceur du projet.
+
+**Limites** :
+
+- cppmcache se déclare au stade de prototype et n'est pas qualifié ([#89](https://github.com/camille-martin-paris/clepsydre/issues/89)). Contrôle fait le 2026-12-16 avec Clang 20, en Debug : les 108 fichiers objets servis par le cache étaient identiques à ceux d'une compilation sans cache ; 39 BMI différaient, sans effet sur les objets.
+- Avec Clang, toute modification d'une interface de module (`.cppm`), même un commentaire, recompile les unités qui l'importent.
+- L'édition de liens et les tests ne sont pas mis en cache ; les tests occupent la plus grande part des tâches à sanitizers.
 
 ## Nomenclature logicielle (SBOM)
 
