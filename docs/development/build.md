@@ -37,7 +37,7 @@ Toute autre famille de compilateurs (MSVC, compilateurs embarqués) est refusée
 | 2026-10-09 | Ubuntu 26.04 | GCC 15.2 | Refusé à la configuration, comme attendu |
 | 2026-10-16 | Ubuntu 26.04 | GCC 16.1 et Clang 20 avec libstdc++, clang-tidy 20, llvm-cov 20, CMake 4.2.3, Ninja 1.13 ; mddlog 0.3.0 intégré | Tous les préréglages (Debug, sanitizers, couverture, clang-tidy) : configuration, compilation et tests réussis |
 
-La CI vérifie les compilateurs planchers à chaque pull request, dans des images épinglées par empreinte : `gcc:16.1.0` (CMake 4.2.3 et Ninja 1.13.2 téléchargés et vérifiés par SHA-256) et `ubuntu:26.04` (Clang 20, CMake 4.2.3 et Ninja 1.13.2, depuis un instantané daté de l'archive). Voir [Intégration continue](#intégration-continue) et [Dépendances épinglées](#dépendances-épinglées).
+La CI vérifie les compilateurs planchers à chaque pull request, dans des images épinglées par empreinte : `gcc:16.1.0` (CMake 4.3.6 et Ninja 1.13.2 téléchargés et vérifiés par SHA-256) et `ubuntu:26.04` (Clang 20, CMake 4.2.3 et Ninja 1.13.2, depuis un instantané daté de l'archive). Les deux séries de CMake admises, 4.2 et 4.3, dont l'activation de `import std` diffère, sont ainsi vérifiées : la 4.3 avec GCC, la 4.2 (celle d'Ubuntu 26.04) avec Clang. Voir [Intégration continue](#intégration-continue) et [Dépendances épinglées](#dépendances-épinglées).
 
 ## Commandes
 
@@ -142,7 +142,7 @@ Chaque dépendance du build et de la CI est épinglée par **révision complète
 | Dépendance | Épinglage | Où |
 | --- | --- | --- |
 | Action GitHub | Commit complet (40 caractères), version en commentaire | `.github/workflows/` |
-| Image de conteneur (dont `fsfe/reuse:6.2.0` pour la tâche `licences`) | Empreinte SHA-256 | `.github/workflows/` |
+| Image de conteneur (dont `fsfe/reuse:6.3.0` pour la tâche `licences`) | Empreinte SHA-256 | `.github/workflows/` |
 | Paquets apt (image `ubuntu:26.04`) | Instantané daté de l'archive Ubuntu (`APT_SNAPSHOT`), installé par [`tools/ci/apt-install.sh`](../../tools/ci/apt-install.sh) ; aucun appel direct à `apt` | `ci.yml` |
 | Archive téléchargée (CMake, Ninja) | Version exacte ; SHA-256 vérifié par `sha256sum --check` dans le même pas | `ci.yml` |
 | Outils Python (clang-format) | Verrou donnant la version exacte et les empreintes de toutes les dépendances, installé par `pip --require-hashes --only-binary=:all:` | [`tools/requirements/`](../../tools/requirements/) |
@@ -166,7 +166,7 @@ L'instantané n'est servi qu'en HTTPS, et l'image de base n'a pas de certificats
     tools/requirements/clang-format.in -o tools/requirements/clang-format.txt
   ```
 
-- Paquets apt : avancer `APT_SNAPSHOT` dans `ci.yml`.
+- Paquets apt : avancer `APT_SNAPSHOT` dans `ci.yml`, à une date postérieure à la construction de l'image `ubuntu:26.04` épinglée : sinon, l'image contiendrait des paquets plus récents que l'instantané.
 - Archive téléchargée : changer la version et l'empreinte, relevée sur la page de publication amont.
 
 **Limites** :
@@ -212,7 +212,7 @@ Le workflow [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) s'exéc
 | `coverage` | Clang 20 et llvm-cov 20 (image `ubuntu:26.04`), build instrumenté, tests, puis [`tools/coverage.py`](../../tools/coverage.py) : 100 % des régions et des branches du code de classe C, bloquant ([Couverture](#couverture)) | Configuration, compilation, tests, couverture ; rapport dans le résumé et comme artefact |
 | `format` | clang-format 21.1.8 sur tous les fichiers C++ suivis par Git | — |
 | `clang-tidy` | Clang 20 et clang-tidy 20 (image `ubuntu:26.04`), toute remarque bloquante | Configuration, analyse |
-| `licences` | `reuse lint` (reuse 6.2.0) | — |
+| `licences` | `reuse lint` (reuse 6.3.0) | — |
 | `pins` | [`tools/check_pins.py`](../../tools/check_pins.py) : chaque dépendance du build et de la CI est épinglée par révision complète | — |
 | `registry` ([`registry.yml`](../../.github/workflows/registry.yml)) | Tests des outils du dépôt, cohérence du registre de traçabilité, matrice de traçabilité publiée dans le résumé et comme artefact, SBOM de la révision publiée comme artefact | Tests, vérification, matrice, SBOM |
 
