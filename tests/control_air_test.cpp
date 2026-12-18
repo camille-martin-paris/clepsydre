@@ -50,9 +50,11 @@ struct Bench {
         }
     }
 
+    // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
     AirMonitor monitor;
     std::uint64_t delivered = 0;
     AirVerdict last;
+    // NOLINTEND(misc-non-private-member-variables-in-classes)
 };
 
 void parameters(Expectations& t) {
