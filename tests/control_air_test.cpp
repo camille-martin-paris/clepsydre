@@ -185,6 +185,7 @@ void bubble(Expectations& t) {
                  "air, interruption de 3 µL, air de 10 µL : une seule bulle de 13 µL");
         Bench separated;
         separated.step(10ms, 0, true);
+        separated.step(10ms, 0, false);
         separated.step(10ms, 6 * microlitre, false);
         separated.step(10ms, 10 * microlitre, true);
         t.expect(separated.monitor.bubbleVolume() == 10'000,
