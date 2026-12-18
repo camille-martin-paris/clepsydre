@@ -30,6 +30,8 @@ clepsydre_add_test(safety_programming_test SOURCES safety_programming_test.cpp
     LIBRARIES clepsydre::safety)
 clepsydre_add_test(safety_outputs_test SOURCES safety_outputs_test.cpp
     LIBRARIES clepsydre::safety)
+clepsydre_add_test(safety_selftest_test SOURCES safety_selftest_test.cpp
+    LIBRARIES clepsydre::safety)
 clepsydre_add_test(protocol_crc32_test SOURCES protocol_crc32_test.cpp LIBRARIES clepsydre::protocol)
 clepsydre_add_test(protocol_cobs_test SOURCES protocol_cobs_test.cpp LIBRARIES clepsydre::protocol)
 clepsydre_add_test(protocol_frame_test SOURCES protocol_frame_test.cpp LIBRARIES clepsydre::protocol)
