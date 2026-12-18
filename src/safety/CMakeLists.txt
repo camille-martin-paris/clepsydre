@@ -7,7 +7,7 @@
 add_library(clepsydre_safety)
 add_library(clepsydre::safety ALIAS clepsydre_safety)
 target_sources(clepsydre_safety
-    PUBLIC FILE_SET CXX_MODULES FILES supervision.cppm
-    PRIVATE supervision.cpp)
+    PUBLIC FILE_SET CXX_MODULES FILES supervision.cppm programming.cppm
+    PRIVATE supervision.cpp programming.cpp)
 target_link_libraries(clepsydre_safety PRIVATE clepsydre_warnings)
 clepsydre_register_objects(clepsydre_safety)
