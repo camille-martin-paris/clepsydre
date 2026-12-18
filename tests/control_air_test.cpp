@@ -160,6 +160,19 @@ void bubble(Expectations& t) {
         t.expect(bench.monitor.bubbleVolume() == 10'000, "la nouvelle bulle ne reprend rien");
     }
     {
+        // Front arrière sans volume avant : la lecture d'air n'a encore rien chassé (bas débit).
+        Bench bench;
+        bench.step(10ms, 0, true);
+        bench.step(10ms, 49 * microlitre, false);
+        t.expect(bench.monitor.bubbleVolume() == 49'000 && !bench.last.alarm,
+                 "front arrière après des relevés d'air à volume nul : 49 µL comptés");
+        Bench alarming;
+        alarming.step(10ms, 0, true);
+        alarming.step(10ms, 51 * microlitre, false);
+        t.expect(alarming.last.alarm == AirAlarm::Bubble,
+                 "front arrière de 51 µL après des relevés d'air à volume nul : alarme");
+    }
+    {
         // Front arrière : 2 µL chassés pendant la période où la lecture tombe à faux, alors que la
         // bulle passait encore devant le détecteur.
         Bench bench;

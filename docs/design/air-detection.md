@@ -28,7 +28,7 @@ Le détecteur, placé sur le prolongateur en aval de la seringue, rend un boolé
 - le **volume cumulé chassé par le pousseur**, en nanolitres, que l'appelant déduit des pas demandés et de la section de la seringue ;
 - la lecture du détecteur, absente si le détecteur ne rend rien.
 
-Il rend un verdict (`AirVerdict`) : l'alarme déclenchée, et le défaut éventuel.
+Il rend un verdict (`AirVerdict`) : l'alarme déclenchée, et le défaut éventuel. L'alarme garde la **première** cause confirmée, bulle unitaire ou cumul : l'appelant journalise toujours les deux volumes (`bubbleVolume()`, `cumulatedVolume()`), de sorte que les deux conditions sont lisibles dans l'événement même si la seconde est atteinte après la première.
 
 ## Seuils
 
@@ -43,14 +43,14 @@ SYS-REQ-007 n'admet de configuration qu'**à la baisse** : `validAirSettings()` 
 
 Tant que le détecteur voit de l'air, le volume chassé s'ajoute à la bulle en cours. L'alarme se déclenche quand la bulle atteint `bubble` : à 50 µL, pas à 51, dans le cas idéal où les lectures sont fidèles. Deux écarts de la lecture à la réalité sont traités du côté sûr :
 
-- **Front arrière.** Le volume chassé pendant la période où la lecture tombe à faux peut encore être de l'air : la bulle passait devant le détecteur pendant une partie de la période. Il est **compté comme de l'air**, ce qui surestime la bulle d'au plus le volume d'une période (0,56 µL pour une période de 10 ms au débit maximal de la pompe, 200 mL/h ; 5,6 µL pour les 100 ms de `maxStep`).
+- **Front arrière.** Le volume chassé pendant la période où la lecture tombe à faux peut encore être de l'air : la bulle passait devant le détecteur pendant une partie de la période. Il est **compté comme de l'air**, y compris quand les relevés d'air qui précèdent n'ont encore rien chassé (bas débit), ce qui surestime la bulle d'au plus le volume d'une période (0,56 µL pour une période de 10 ms au débit maximal de la pompe, 200 mL/h ; 5,6 µL pour les 100 ms de `maxStep`).
 - **Lecture parasite.** Un reflet ou de la mousse peut faire retomber la lecture à faux pendant quelques périodes au milieu d'une bulle. La bulle n'est **remise à zéro que lorsque le pousseur a chassé `bubbleGap` (5 µL) de liquide sans air** depuis la dernière lecture d'air : en dessous, deux lectures d'air sont une seule bulle, et le liquide chassé dans l'intervalle est compté comme de l'air. Au-delà, ce sont deux bulles, comptées chacune.
 
 Le volume de liquide chassé pendant que le détecteur ne voit pas d'air, hors front arrière et interruption d'une bulle, ne compte nulle part.
 
 ## Cumul sur 15 min
 
-Le moniteur découpe le temps en **tranches d'une minute** et garde le volume d'air de chacune dans un anneau de 16 tranches : la tranche en cours, et les 15 précédentes. Le cumul est la somme des 16 tranches ; il atteint `cumulative`, l'alarme se déclenche.
+Le moniteur découpe le temps en **tranches d'une minute** et garde le volume d'air de chacune dans un anneau de 16 tranches : la tranche en cours, et les 15 précédentes. Le cumul est la somme des 16 tranches ; l'alarme se déclenche quand il atteint `cumulative`.
 
 Le choix de 16 tranches et non de 15 est volontaire : avec 15, la fenêtre couvrirait entre 14 et 15 min, et une bulle de 14 min 30 s aurait déjà été oubliée. Avec 16, la fenêtre couvre **au moins 15 min** (entre 15 et 16 min) : l'oubli ne peut qu'être tardif d'une tranche, jamais anticipé. L'erreur est du côté sûr, au prix d'une alarme possible pour 1 mL réparti sur un peu plus de 15 min.
 
@@ -58,7 +58,7 @@ Un changement de tranche remet à zéro la tranche qui s'ouvre, qui contenait l'
 
 ## Défauts
 
-Tout défaut est **verrouillé** : l'appelant applique `DangerDetected` à la [machine à états](state-machine.md) (SYS-REQ-002) et le moniteur rend à chaque appel la même cause. Une alarme déclenchée avant le défaut reste signalée. Les valeurs sont stables : elles seront journalisées dans le détail d'un événement `fault.air-monitor`, que le [vocabulaire](../event-vocabulary.md) ne contient pas encore : l'action est ajoutée avec l'intégration dans la commande simulée.
+Tout défaut est **verrouillé** : l'appelant applique `DangerDetected` à la [machine à états](state-machine.md) (SYS-REQ-002) et le moniteur rend à chaque appel la même cause. Une alarme déclenchée avant le défaut reste signalée. Un intervalle hors de `maxStep` est un défaut, comme pour l'[asservissement](drive.md#défauts) et la [détection d'occlusion](occlusion.md#défauts) : une période de la boucle qui manque son échéance est elle-même une défaillance de la commande, et la perfusion s'arrête. Les valeurs sont stables : elles seront journalisées dans le détail d'un événement `fault.air-monitor`, que le [vocabulaire](../event-vocabulary.md) ne contient pas encore : l'action est ajoutée avec l'intégration dans la commande simulée.
 
 | Défaut | Valeur | Cause |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ Un intervalle de `maxStep` au plus franchit au plus une limite de tranche, ce qu
 
 ## Ressources
 
-- **Mémoire** : un moniteur occupe environ 170 octets (16 tranches de 8 octets) ; aucune allocation dynamique.
+- **Mémoire** : un moniteur occupe environ 200 octets (16 tranches de 8 octets, et une vingtaine de champs) ; aucune allocation dynamique.
 - **Exceptions** : toutes les fonctions sont `noexcept`.
 - **Temps d'exécution** : borné par la somme de 16 tranches, à chaque période.
 
@@ -88,7 +88,7 @@ Un intervalle de `maxStep` au plus franchit au plus une limite de tranche, ce qu
 | Critère (IEC 62304 §5.5.4) | Couverture par les tests |
 | --- | --- |
 | Valeurs et limites | Chaque borne de chaque seuil, admise puis refusée d'un cran ; cumul égal à la bulle ; seuils par défaut |
-| Bulle unitaire | 49 µL sans alarme, 50 µL alarme au seuil exact ; seuil abaissé à 20 µL ; bulle séparée par 10 µL de liquide qui repart de zéro ; interruption de 4,999 µL qui ne coupe pas la bulle, de 5 µL qui la coupe ; lecture parasite au milieu d'un bouchon de 51 µL : alarme ; front arrière compté ; liquide sans air ignoré ; volume démesuré saturé |
+| Bulle unitaire | 49 µL sans alarme, 50 µL alarme au seuil exact ; seuil abaissé à 20 µL ; bulle séparée par 10 µL de liquide qui repart de zéro ; interruption de 4,999 µL qui ne coupe pas la bulle, de 5 µL qui la coupe ; lecture parasite au milieu d'un bouchon de 51 µL : alarme ; front arrière compté, aussi après des relevés d'air à volume nul ; liquide sans air ignoré ; volume démesuré saturé |
 | Cumul | Bulles de 30 µL toutes les 20 s, 31 µL comptés avec le front arrière : alarme de cumul à 1 mL exactement, sans bulle unitaire ; une bulle de 30 µL par minute pendant 40 min : jamais d'alarme ; 840 µL puis 160 µL à 14 min 50 s : alarme ; les mêmes 840 µL puis 160 µL après 16 min : tranche oubliée, aucune alarme |
 | Défauts | Seuils refusés, détecteur muet (verrouillé même si la lecture revient, alarme précédente conservée), intervalles nul et maximal admis, négatif et trop long refusés, volume décroissant |
 | Couverture structurelle | 100 % des régions et des branches visés, sans exclusion (tâche CI `coverage`) |
