@@ -115,7 +115,7 @@ void locking(Expectations& t) {
     Programming other = programming();
     other.rate = 200'000;
     t.expect(is(gate.propose(other, 3'000ms), Refusal::Locked), "moteur validé : refusée");
-    t.expect(gate.state() == GateState::Running && gate.programming()->rate == 10'000,
+    t.expect(gate.state() == GateState::Running && gate.programming().value_or(Programming{}).rate == 10'000,
              "la programmation figée est intacte");
 
     ProgrammingGate purging = frozen();
@@ -134,7 +134,7 @@ void locking(Expectations& t) {
     t.expect(is(paused.request(Request::Resume, 0, 0, 4'600ms), Refusal::StateNotAllowed),
              "reprise impossible avant la nouvelle confirmation");
     paused.observe(Key::Confirm, 5'000ms);
-    t.expect(paused.state() == GateState::Frozen && paused.programming()->rate == 200'000,
+    t.expect(paused.state() == GateState::Frozen && paused.programming().value_or(Programming{}).rate == 200'000,
              "nouvelle confirmation : nouvelle programmation figée");
 
     ProgrammingGate stopped = running();
