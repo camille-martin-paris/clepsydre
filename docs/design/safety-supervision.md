@@ -29,13 +29,13 @@ Les trois sont verrouillées, et l'appelant coupe le moteur et passe en état s�
 
 | Alarme | Valeur | Condition |
 |---|---|---|
-| `VolumeDeviation` | 1 | écart absolu entre volume mesuré et attendu supérieur à `max(10 % du volume attendu, 0,5 mL)` (SYS-REQ-001) ; un piston qui recule donne un volume mesuré négatif, donc un écart |
-| `SpeedExceeded` | 2 | course du piston sur la fenêtre de 2 s supérieure à la borne du mode, avec 10 % de marge et deux pas du capteur |
-| `BolusOverrun` | 3 | volume du bolus en cours supérieur au volume confirmé plus 10 % et deux pas du capteur |
+| `VolumeDeviation` | 1 | écart absolu entre volume mesuré et attendu supérieur à `max(10 % du volume attendu, 0,5 mL)` plus deux pas du capteur de position (SYS-REQ-001) : un pas peut dépasser le plancher, avec une section de 10 mL/mm et une résolution de 100 µm ; un piston qui recule donne un volume mesuré négatif, donc un écart |
+| `SpeedExceeded` | 2 | course du piston, dans un sens ou dans l'autre, sur la fenêtre de 2 s supérieure à la borne du mode, avec 10 % de marge et deux pas du capteur |
+| `BolusOverrun` | 3 | volume du bolus en cours supérieur au volume confirmé plus 10 % et deux pas du capteur ; le mouvement de la première période du bolus en fait partie |
 
 La **borne de vitesse** est le plus haut des débits des modes actifs pendant la fenêtre : un changement de mode (bolus puis retour à la perfusion) ne doit pas faire de fausse alarme. Sans mode actif elle est nulle, au bruit du capteur près : un piston qui avance sans raison est détecté.
 
-La fenêtre est un anneau de 21 échantillons pris toutes les 100 ms ; elle n'est évaluée que pleine, donc **2 s au plus après le début** du mouvement. Le délai de détection d'un emballement à 200 mL/h est de 2,1 s ; l'écart de volume le détecterait plus tard, ce qui est le rôle de la fenêtre.
+La fenêtre est un anneau de 21 échantillons pris toutes les 100 ms ; elle n'est évaluée que pleine : un emballement n'est donc détecté qu'**environ 2,1 s après son début** (21 échantillons à 100 ms), ce qui n'est pas une borne dure. Le délai de détection d'un emballement à 200 mL/h est de 2,1 s ; l'écart de volume le détecterait plus tard, ce qui est le rôle de la fenêtre.
 
 ## Défauts
 

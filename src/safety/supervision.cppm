@@ -131,7 +131,7 @@ private:
     [[nodiscard]] Sample& sample(std::size_t index) noexcept;
     SupervisionVerdict fail(SupervisionFault fault) noexcept;
     [[nodiscard]] std::optional<SupervisionAlarm> speed(std::int64_t position, Mode mode) noexcept;
-    [[nodiscard]] std::optional<SupervisionAlarm> bolus(Mode mode) noexcept;
+    [[nodiscard]] std::optional<SupervisionAlarm> bolus(Mode mode, std::int64_t before) noexcept;
     [[nodiscard]] std::optional<SupervisionAlarm> deviation() const noexcept;
 
     Geometry geometry_;

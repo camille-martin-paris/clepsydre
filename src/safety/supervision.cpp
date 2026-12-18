@@ -71,13 +71,13 @@ Supervisor::Sample& Supervisor::sample(std::size_t index) noexcept {
     return *std::next(samples_.begin(), static_cast<std::ptrdiff_t>(index));
 }
 
-std::optional<SupervisionAlarm> Supervisor::bolus(Mode mode) noexcept {
+std::optional<SupervisionAlarm> Supervisor::bolus(Mode mode, std::int64_t before) noexcept {
     if (mode != Mode::Bolus) {
         bolusOrigin_.reset();
         return std::nullopt;
     }
     if (!bolusOrigin_) {
-        bolusOrigin_ = measured_;
+        bolusOrigin_ = before; // le mouvement de la première période du bolus en fait partie
     }
     // Volume confirmé, avec la marge de SYS-REQ-001, et deux pas du capteur de position.
     const std::int64_t allowance = volumeOf(2 * std::int64_t{geometry_.resolution});
@@ -111,7 +111,8 @@ std::optional<SupervisionAlarm> Supervisor::speed(std::int64_t position, Mode mo
     const std::int64_t limit = static_cast<std::int64_t>(bound * (100 + speedMarginPercent) / 100 *
                                                          window / rateTimeDivisor) +
                                volumeOf(2 * std::int64_t{geometry_.resolution});
-    if (volumeOf(travel) > limit) {
+    // Dans les deux sens : un emballement en aspiration est aussi un emballement.
+    if (std::max(volumeOf(travel), -volumeOf(travel)) > limit) {
         return SupervisionAlarm::SpeedExceeded;
     }
     return std::nullopt;
@@ -120,8 +121,10 @@ std::optional<SupervisionAlarm> Supervisor::speed(std::int64_t position, Mode mo
 std::optional<SupervisionAlarm> Supervisor::deviation() const noexcept {
     const auto expected = static_cast<std::int64_t>(expected_);
     const std::int64_t gap = measured_ > expected ? measured_ - expected : expected - measured_;
+    // Deux pas du capteur de position s'ajoutent au seuil : un pas peut dépasser le plancher.
     const std::int64_t limit =
-        std::max(expected * volumePercent / 100, static_cast<std::int64_t>(volumeFloor));
+        std::max(expected * volumePercent / 100, static_cast<std::int64_t>(volumeFloor)) +
+        volumeOf(2 * std::int64_t{geometry_.resolution});
     if (gap > limit) {
         return SupervisionAlarm::VolumeDeviation;
     }
@@ -142,6 +145,7 @@ SupervisionVerdict Supervisor::update(std::chrono::milliseconds elapsed, Mode mo
     if (*position < -maxPosition || *position > maxPosition) {
         return fail(SupervisionFault::PositionOutOfRange);
     }
+    const std::int64_t before = measured_;
     measured_ = volumeOf(*position - origin_);
     const std::uint64_t total =
         remainder_ + (rateOf(mode) * static_cast<std::uint64_t>(elapsed.count()));
@@ -155,7 +159,7 @@ SupervisionVerdict Supervisor::update(std::chrono::milliseconds elapsed, Mode mo
     if (alarm_) {
         return verdict();
     }
-    alarm_ = bolus(mode);
+    alarm_ = bolus(mode, before);
     if (!alarm_ && sampling) {
         alarm_ = speed(*position, mode);
     }

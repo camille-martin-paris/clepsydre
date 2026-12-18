@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <expect.hpp>
 #include <format>
 #include <optional>
@@ -208,6 +209,21 @@ void speed(Expectations& t) {
                              bench.elapsed));
     }
     {
+        // Emballement en aspiration : même borne, dans l'autre sens.
+        Bench bench;
+        const SupervisionVerdict verdict = bench.run(60'000ms, Mode::Infusion, -200'000.0);
+        t.expect(verdict.alarm == SupervisionAlarm::SpeedExceeded && bench.elapsed <= 2'200ms,
+                 "emballement en aspiration : vitesse hors borne dès la fenêtre pleine");
+    }
+    {
+        // Un pas du capteur de 1 mL (section de 10 mL/mm, 100 µm) : le bruit d'un pas, à l'arrêt,
+        // ne fait pas d'alarme.
+        Supervisor coarse{{.strokeVolume = 10'000'000, .resolution = 100}, rates(), 0};
+        const SupervisionVerdict verdict = coarse.update(10ms, Mode::None, 100);
+        t.expect(!verdict.alarm && !verdict.fault && coarse.measuredVolume() == 1'000'000,
+                 "un pas de capteur de 1 mL à l'arrêt : sous le seuil, plancher compris");
+    }
+    {
         // Mouvement sans mode actif : la borne est nulle, au bruit du capteur près.
         Bench bench;
         const SupervisionVerdict verdict = bench.run(60'000ms, Mode::None, 10'000.0);
@@ -238,7 +254,7 @@ void modes(Expectations& t) {
         t.expect(!bench.last.alarm && !bench.last.fault,
                  "bolus de 1 mL puis retour à la perfusion : aucune alarme");
         t.expect(bench.supervisor.expectedVolume() == 1'194'444,
-                 "volume attendu : 27 778 nL de perfusion, 1 mL de bolus, 166 667 nL de perfusion");
+                 "volume attendu : 27 777 nL de perfusion, 1 mL de bolus, 166 667 nL de perfusion");
     }
     {
         // Bolus qui dépasse son volume : à 1 100 µL et deux pas du capteur, au débit de bolus.
