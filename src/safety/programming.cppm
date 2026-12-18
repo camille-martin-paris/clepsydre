@@ -105,7 +105,9 @@ public:
                                                  std::chrono::milliseconds now) noexcept;
 
     // Volume mesuré par le superviseur depuis son démarrage (nanolitres), à chaque période : il
-    // déclenche la fin d'un bolus, d'une purge et de la perfusion.
+    // déclenche la fin d'un bolus, d'une purge et de la perfusion. Le superviseur est reconstruit
+    // après un démarrage ou une purge accepté, avant le premier update() ; update() est appelé à
+    // chaque période, donc juste avant toute demande, dont le bolus compte depuis ce volume.
     void update(std::uint64_t measured) noexcept;
 
     [[nodiscard]] GateState state() const noexcept { return state_; }
@@ -125,6 +127,7 @@ public:
     [[nodiscard]] ModeRates rates() const noexcept;
 
 private:
+    void clearKeys() noexcept;
     [[nodiscard]] bool take(std::optional<std::chrono::milliseconds>& at,
                             std::chrono::milliseconds now) const noexcept;
 

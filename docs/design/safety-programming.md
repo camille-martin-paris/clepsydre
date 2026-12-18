@@ -23,9 +23,13 @@ Le code de détection d'erreur de la liaison protège la transmission, pas contr
 | `Bolus` | en perfusion continue, volume et débit non nuls et dans les limites confirmées, appui sur Bolus lu | mode bolus, jusqu'au volume demandé |
 | `Purge` | programmation figée, **avant** le démarrage (SYS-REQ-014), volume dans les limites de la pompe, appui sur Purge lu | purge, jusqu'au volume demandé |
 
-L'appui sur la touche **Arrêt**, lu directement, retire la validation sans demande de la commande. Un appui n'autorise qu'**un** changement : il est consommé, même périmé.
+L'appui sur la touche **Arrêt**, lu directement, retire la validation sans demande de la commande, y compris avant le démarrage. Un appui n'autorise qu'**un** changement : il est consommé, même périmé. Il n'est **retenu que dans un état où il peut servir** (Démarrer : programmation figée ou pause ; Bolus : perfusion ; Purge : programmation figée) et il est **effacé** à chaque nouvelle programmation et à sa confirmation : un appui d'avant ne vaut rien pour la programmation qu'on vient de confirmer.
 
-`update(measured)` reçoit le volume mesuré par le superviseur (nanolitres) et déclenche, sans la commande : la fin du bolus (retour à la consigne continue), la fin de la purge (retour à la programmation figée) et la fin de la perfusion, qui passe au maintien de veine ouverte prévu par la programmation, ou s'arrête s'il n'en prévoit pas. Le volume des bolus n'est pas compté dans le volume à perfuser. Un volume à perfuser nul n'a pas de fin.
+`update(measured)` reçoit le volume mesuré par le superviseur (nanolitres) et déclenche, sans la commande : la fin du bolus (retour à la consigne continue), la fin de la purge (retour à la programmation figée) et la fin de la perfusion, qui passe au maintien de veine ouverte prévu par la programmation, ou s'arrête s'il n'en prévoit pas. Le volume des bolus n'est pas compté dans le volume à perfuser, y compris la partie délivrée d'un bolus interrompu par une pause. Un volume à perfuser nul n'a pas de fin.
+
+## Ordre des appels
+
+`update()` est appelé à chaque période, donc juste avant toute demande : le volume d'un bolus se compte depuis le dernier volume reçu. Le superviseur est reconstruit après un démarrage ou une purge accepté, **avant** le premier `update()` qui suit : une valeur de l'ancien superviseur serait prise pour du volume de la nouvelle perfusion. La commande ne peut pas inverser cet ordre, qui est celui du logiciel du canal de sécurité lui-même.
 
 ## Superviseur
 

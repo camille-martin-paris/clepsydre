@@ -37,6 +37,7 @@ std::optional<Refusal> ProgrammingGate::propose(const Programming& programming,
     // La programmation figée disparaît : il faudra la confirmer de nouveau.
     pending_ = programming;
     frozen_.reset();
+    clearKeys(); // un appui d'avant n'autorise rien pour cette programmation
     proposedAt_ = now;
     state_ = GateState::Proposed;
     mode_ = Mode::None;
@@ -50,6 +51,7 @@ void ProgrammingGate::observe(Key key, std::chrono::milliseconds now) noexcept {
             if (now - proposedAt_ <= confirmWindow) {
                 frozen_ = pending_;
                 state_ = GateState::Frozen;
+                clearKeys();
             } else {
                 // Trop tard : la copie renvoyée n'est plus celle que le soignant a sous les yeux.
                 pending_.reset();
@@ -58,23 +60,36 @@ void ProgrammingGate::observe(Key key, std::chrono::milliseconds now) noexcept {
         }
         break;
     case Key::Start:
-        startAt_ = now;
+        // Un appui n'est retenu que dans un état où il peut servir.
+        if (state_ == GateState::Frozen || state_ == GateState::Paused) {
+            startAt_ = now;
+        }
         break;
     case Key::Bolus:
-        bolusAt_ = now;
+        if (state_ == GateState::Running) {
+            bolusAt_ = now;
+        }
         break;
     case Key::Purge:
-        purgeAt_ = now;
+        if (state_ == GateState::Frozen) {
+            purgeAt_ = now;
+        }
         break;
     default: // Key::Stop
         // Sens sûr : l'appui lu suffit, sans demande de la commande.
         if (state_ == GateState::Running || state_ == GateState::Purging ||
-            state_ == GateState::Paused) {
+            state_ == GateState::Paused || state_ == GateState::Frozen) {
             state_ = GateState::Stopped;
             mode_ = Mode::None;
         }
         break;
     }
+}
+
+void ProgrammingGate::clearKeys() noexcept {
+    startAt_.reset();
+    bolusAt_.reset();
+    purgeAt_.reset();
 }
 
 bool ProgrammingGate::take(std::optional<std::chrono::milliseconds>& at,
@@ -91,6 +106,11 @@ std::optional<Refusal> ProgrammingGate::request(Request kind, std::uint32_t volu
     case Request::Pause:
         // Toujours admise, car dans le sens sûr : la validation est retirée.
         if (state_ == GateState::Running) {
+            if (mode_ == Mode::Bolus) {
+                // Le bolus interrompu a délivré une partie de son volume : elle ne compte pas dans
+                // le volume à perfuser.
+                bolusTotal_ += measured_ - (bolusEnd_ - bolusVolume_);
+            }
             state_ = GateState::Paused;
             mode_ = Mode::None;
             return std::nullopt;
@@ -127,7 +147,7 @@ std::optional<Refusal> ProgrammingGate::request(Request kind, std::uint32_t volu
         mode_ = base_;
         return std::nullopt;
     }
-    case Request::Bolus:
+    case Request::Bolus: {
         if (state_ != GateState::Running || mode_ != Mode::Infusion) {
             return Refusal::StateNotAllowed;
         }
@@ -143,7 +163,8 @@ std::optional<Refusal> ProgrammingGate::request(Request kind, std::uint32_t volu
         bolusEnd_ = measured_ + bolusVolume_;
         mode_ = Mode::Bolus;
         return std::nullopt;
-    default: // Request::Purge
+    }
+    default: { // Request::Purge
         // Uniquement avant le démarrage de la perfusion (SYS-REQ-014).
         if (state_ != GateState::Frozen) {
             return Refusal::StateNotAllowed;
@@ -159,6 +180,7 @@ std::optional<Refusal> ProgrammingGate::request(Request kind, std::uint32_t volu
         state_ = GateState::Purging;
         mode_ = Mode::Purge;
         return std::nullopt;
+    }
     }
 }
 

@@ -225,7 +225,42 @@ void stopping(Expectations& t) {
     }
     ProgrammingGate idle = frozen();
     idle.observe(Key::Stop, 4'000ms);
-    t.expect(idle.state() == GateState::Frozen, "touche Arrêt avant le démarrage : rien à arrêter");
+    t.expect(idle.state() == GateState::Stopped, "touche Arrêt avant le démarrage : arrêt");
+    idle.observe(Key::Stop, 4'100ms);
+    t.expect(idle.state() == GateState::Stopped, "touche Arrêt sans rien à arrêter : sans effet");
+}
+
+void staleKeys(Expectations& t) {
+    // Un appui d'avant la confirmation n'autorise rien pour la programmation confirmée.
+    ProgrammingGate gate{pumpLimits};
+    gate.observe(Key::Start, 0ms);
+    gate.observe(Key::Purge, 0ms);
+    gate.observe(Key::Bolus, 0ms);
+    static_cast<void>(gate.propose(programming(), 100ms));
+    gate.observe(Key::Confirm, 200ms);
+    t.expect(is(gate.request(Request::Start, 0, 0, 300ms), Refusal::KeyNotObserved),
+             "appui sur Démarrer avant la programmation : ignoré");
+    t.expect(is(gate.request(Request::Purge, 500, 0, 300ms), Refusal::KeyNotObserved),
+             "appui sur Purge avant la programmation : ignoré");
+
+    // Un appui lu avant la proposition, dans un état où il pouvait servir, est effacé.
+    ProgrammingGate again = frozen();
+    again.observe(Key::Start, 2'000ms);
+    again.observe(Key::Purge, 2'000ms);
+    static_cast<void>(again.propose(programming(), 2'100ms));
+    again.observe(Key::Confirm, 2'200ms);
+    t.expect(is(again.request(Request::Start, 0, 0, 2'300ms), Refusal::KeyNotObserved) &&
+                 is(again.request(Request::Purge, 500, 0, 2'300ms), Refusal::KeyNotObserved),
+             "appuis d'avant la nouvelle programmation : effacés");
+
+    // Un appui sur Démarrer ne sert pas à l'arrêt ni au bolus ; un appui sur Bolus avant le
+    // démarrage ne sert pas non plus.
+    ProgrammingGate early = frozen();
+    early.observe(Key::Bolus, 2'000ms);
+    early.observe(Key::Start, 2'000ms);
+    static_cast<void>(early.request(Request::Start, 0, 0, 2'100ms));
+    t.expect(is(early.request(Request::Bolus, 500, 50'000, 2'200ms), Refusal::KeyNotObserved),
+             "appui sur Bolus avant le démarrage : ignoré");
 }
 
 void bolus(Expectations& t) {
@@ -254,6 +289,21 @@ void bolus(Expectations& t) {
     gate.observe(Key::Bolus, 4'000ms);
     t.expect(is(gate.request(Request::Bolus, 500, 50'000, 10'000ms), Refusal::KeyNotObserved),
              "appui de plus de 5 s : refusé");
+
+    // Pause pendant un bolus : la partie délivrée ne compte pas dans le volume à perfuser.
+    ProgrammingGate interrupted = running();
+    interrupted.observe(Key::Bolus, 3'000ms);
+    static_cast<void>(interrupted.request(Request::Bolus, 1'000, 100'000, 3'100ms));
+    interrupted.update(800'000);
+    static_cast<void>(interrupted.request(Request::Pause, 0, 0, 3'200ms));
+    interrupted.observe(Key::Start, 4'000ms);
+    static_cast<void>(interrupted.request(Request::Resume, 0, 0, 4'100ms));
+    interrupted.update(5'799'999);
+    t.expect(interrupted.mode() == Mode::Infusion,
+             "bolus interrompu à 0,8 mL : 4 999 999 nL de perfusion, pas finie");
+    interrupted.update(5'800'000);
+    t.expect(interrupted.mode() == Mode::Kvo,
+             "5 mL de perfusion en plus des 0,8 mL de bolus : fin");
 
     ProgrammingGate none = frozen();
     t.expect(is(none.request(Request::Bolus, 500, 50'000, 2'000ms), Refusal::StateNotAllowed),
@@ -371,5 +421,6 @@ int main() {
         endOfInfusion(t);
         purge(t);
         rates(t);
+        staleKeys(t);
     });
 }
