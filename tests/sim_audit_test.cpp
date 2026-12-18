@@ -302,6 +302,102 @@ void session(Expectations& t) {
     t.expect(sim::coherent(console.audit().verify()), "journal cohérent pour le lecteur de mddlog");
 }
 
+// Premier événement de cette action, de cette phase.
+std::optional<sim::StoredEvent> firstEvent(const std::vector<sim::StoredEvent>& events,
+                                           std::string_view action, char phase) {
+    const auto found = std::ranges::find_if(events, [&](const sim::StoredEvent& e) {
+        return e.action == action && "RCEF"[static_cast<std::size_t>(e.phase)] == phase;
+    });
+    return found == events.end() ? std::nullopt : std::optional{*found};
+}
+
+// Seringue et air dans la ligne (#28, SYS-REQ-006, SYS-REQ-007, SYS-REQ-047) : démarrage refusé
+// pour chaque cause, perfusion arrêtée en état sûr par chaque détection, événements au vocabulaire.
+void lineSupervision(Expectations& t) {
+    {
+        std::ostringstream out;
+        sim::Console console{out};
+        for (const std::string_view line :
+             {"programmer 25 20", "berceau absente", "demarrer", "berceau mal-placee", "demarrer",
+              "berceau en-place", "piston libere", "demarrer", "piston capture",
+              "capteur diametre decale 2", "demarrer"}) {
+            static_cast<void>(console.execute(line));
+        }
+        std::vector<std::string> refusals;
+        for (const sim::StoredEvent& event : console.audit().events()) {
+            if (event.action == "therapy.start" && event.phase == audit::AuditPhase::Failed) {
+                refusals.push_back(event.detail);
+            }
+        }
+        const std::vector<std::string> expected{
+            "mono=0 refus=syringe cause=1", "mono=0 refus=syringe cause=2",
+            "mono=0 refus=syringe cause=3", "mono=0 refus=syringe cause=4"};
+        t.expect(
+            refusals == expected,
+            "démarrage refusé : seringue absente, mal placée, piston libéré, modèle différent");
+        t.expect(console.execute("verifie etat-commande = 4") == sim::Console::Outcome::ok,
+                 "aucun refus ne change l'état : la pompe reste prête");
+        t.expect(out.str().contains("Refusé : Démarrage refusé(e) : seringue absente"),
+                 "motif affiché au soignant");
+    }
+
+    struct Fault {
+        std::string_view line;
+        std::string_view cause;
+    };
+
+    for (const Fault& fault :
+         {Fault{"berceau absente", "1"}, Fault{"berceau mal-placee", "2"},
+          Fault{"piston libere", "3"}, Fault{"capteur diametre decale 2", "4"}}) {
+        std::ostringstream out;
+        sim::Console console{out};
+        for (const std::string_view line : {"programmer 25 20", "demarrer", "avance 30s"}) {
+            static_cast<void>(console.execute(line));
+        }
+        t.expect(console.execute("verifie etat-commande = 6") == sim::Console::Outcome::ok,
+                 "perfusion en cours avant le défaut");
+        static_cast<void>(console.execute(fault.line));
+        static_cast<void>(console.execute("avance 1s"));
+        t.expect(console.execute("verifie etat-commande = 11") == sim::Console::Outcome::ok &&
+                     console.execute("verifie moteur = non") == sim::Console::Outcome::ok,
+                 std::format("{} : état sûr, moteur arrêté", fault.line));
+        const std::vector<sim::StoredEvent> events = console.audit().events();
+        const auto raise = firstEvent(events, "alarm.syringe.raise", 'E');
+        const auto safe = firstEvent(events, "safety.safe-state", 'E');
+        t.expect(raise &&
+                     raise->detail.ends_with(std::format("priority=high cause={}", fault.cause)),
+                 std::format("{} : alarme de seringue, cause {}", fault.line, fault.cause));
+        t.expect(safe && safe->detail.ends_with("cause=alarm.syringe") && raise &&
+                     raise->correlation == safe->correlation,
+                 std::format("{} : état sûr corrélé à l'alarme", fault.line));
+        t.expect(std::ranges::all_of(events, [](const auto& e) { return e.inVocabulary; }),
+                 "toutes les actions sont au vocabulaire");
+        t.expect(sim::coherent(console.audit().verify()), "journal cohérent");
+    }
+    {
+        // Bulle de 60 µL : l'alarme tombe à 50 µL d'air, bien avant que la bulle atteigne le
+        // patient (1 mL de ligne).
+        std::ostringstream out;
+        sim::Console console{out};
+        for (const std::string_view line :
+             {"programmer 25 20", "demarrer", "avance 1min", "air 60", "avance 1min"}) {
+            static_cast<void>(console.execute(line));
+        }
+        t.expect(console.execute("verifie etat-commande = 11") == sim::Console::Outcome::ok &&
+                     console.execute("verifie air = 0") == sim::Console::Outcome::ok,
+                 "bulle de 60 µL : état sûr, aucun air n'a atteint le patient");
+        const std::vector<sim::StoredEvent> events = console.audit().events();
+        const auto raise = firstEvent(events, "alarm.air.raise", 'E');
+        const auto safe = firstEvent(events, "safety.safe-state", 'E');
+        t.expect(raise && raise->detail.ends_with("priority=high bubble_ul=50 cumulated_ul=50"),
+                 "alarme d'air haute, volumes d'air de la bulle et cumulé");
+        t.expect(safe && safe->detail.ends_with("cause=alarm.air") && raise &&
+                     raise->correlation == safe->correlation,
+                 "état sûr corrélé à l'alarme d'air");
+        t.expect(sim::coherent(console.audit().verify()), "journal cohérent");
+    }
+}
+
 // Pause pendant le rattrapage des jeux : le moteur s'arrête, puis la reprise repart.
 void pauseDuringTakeUp(Expectations& t) {
     std::ostringstream out;
@@ -362,6 +458,7 @@ int main() {
         memory(e);
         files(e);
         session(e);
+        lineSupervision(e);
         pauseDuringTakeUp(e);
         corruptCounterOnRestart(e);
     });
