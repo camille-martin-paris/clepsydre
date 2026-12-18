@@ -13,7 +13,7 @@ namespace clepsydre::control {
 
 bool validSyringeSettings(const SyringeSettings& settings) noexcept {
     return settings.diameter >= minSyringeDiameter && settings.diameter <= maxSyringeDiameter &&
-           settings.tolerance >= 1 && settings.tolerance <= maxSyringeTolerance &&
+           settings.tolerance >= minSyringeTolerance && settings.tolerance <= maxSyringeTolerance &&
            settings.tolerance < settings.diameter &&
            settings.confirmation >= std::chrono::milliseconds{0} &&
            settings.confirmation <= maxSyringeConfirmation;

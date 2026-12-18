@@ -32,6 +32,7 @@ struct SyringeSettings {
 
 inline constexpr std::uint32_t minSyringeDiameter = 1'000;   // 1 mm
 inline constexpr std::uint32_t maxSyringeDiameter = 100'000; // 100 mm
+inline constexpr std::uint32_t minSyringeTolerance = 1;      // 1 µm
 inline constexpr std::uint32_t maxSyringeTolerance = 5'000;  // 5 mm
 inline constexpr std::chrono::milliseconds maxSyringeConfirmation{500};
 
