@@ -1,0 +1,253 @@
+// SPDX-FileCopyrightText: 2026 Contributeurs du projet Clepsydre
+// SPDX-License-Identifier: EUPL-1.2
+
+// Détection d'air dans la ligne (#28, SYS-REQ-007) : plages des seuils ; bulle unitaire au seuil ;
+// bulle interrompue ; cumul sur la fenêtre de 15 min, découpée en tranches d'une minute ; oubli
+// des tranches anciennes ; défauts verrouillés. Les attendus sont calculés à la main : une
+// période de 10 ms qui chasse 1 000 nL, vue par le détecteur, ajoute 1 µL à la bulle.
+
+#include <chrono>
+#include <cstdint>
+#include <expect.hpp>
+#include <format>
+#include <optional>
+
+import clepsydre.control.air;
+
+namespace {
+
+using namespace clepsydre::control;
+using namespace std::chrono_literals;
+using clepsydre::test::Expectations;
+
+constexpr std::uint64_t microlitre = 1'000; // nanolitres
+
+// Pilote d'un moniteur : volume cumulé chassé, et dernier verdict.
+struct Bench {
+    explicit Bench(const AirSettings& settings = defaultAirSettings) : monitor{settings, 0} {}
+
+    // Une période qui chasse chased nanolitres, détecteur lu.
+    AirVerdict step(std::chrono::milliseconds elapsed, std::uint64_t chased,
+                    std::optional<bool> detected) {
+        delivered += chased;
+        last = monitor.update(elapsed, delivered, detected);
+        return last;
+    }
+
+    // Une bulle de volume nanolitres devant le détecteur, puis du liquide.
+    void puff(std::uint64_t volume) {
+        step(100ms, volume, true);
+        step(100ms, 0, false);
+    }
+
+    // Du temps sans air, par périodes de 100 ms.
+    void idle(std::chrono::milliseconds duration) {
+        for (std::int64_t i = 0; i < duration.count() / 100; ++i) {
+            step(100ms, 0, false);
+        }
+    }
+
+    AirMonitor monitor;
+    std::uint64_t delivered = 0;
+    AirVerdict last;
+};
+
+void parameters(Expectations& t) {
+    t.expect(validAirSettings(defaultAirSettings), "les valeurs de SYS-REQ-007 sont admises");
+    t.expect(defaultAirSettings.bubble == 50'000 && defaultAirSettings.cumulative == 1'000'000,
+             "seuils par défaut : 50 µL et 1 mL");
+    t.expect(validAirSettings({.bubble = 1'000, .cumulative = 1'000}),
+             "bulle au minimum, cumul égal à la bulle : admis");
+    t.expect(validAirSettings({.bubble = 50'000, .cumulative = 50'000}),
+             "bulle au maximum, cumul égal : admis");
+    t.expect(validAirSettings({.bubble = 20'000, .cumulative = 1'000'000}),
+             "cumul au maximum : admis");
+    t.expect(!validAirSettings({.bubble = 999, .cumulative = 500'000}), "bulle sous 1 µL refusée");
+    t.expect(!validAirSettings({.bubble = 50'001, .cumulative = 500'000}),
+             "bulle au-delà de 50 µL refusée : les seuils ne se règlent qu'à la baisse");
+    t.expect(!validAirSettings({.bubble = 10'000, .cumulative = 9'999}),
+             "cumul sous la bulle refusé");
+    t.expect(!validAirSettings({.bubble = 10'000, .cumulative = 1'000'001}),
+             "cumul au-delà de 1 mL refusé : les seuils ne se règlent qu'à la baisse");
+
+    Bench refused{{.bubble = 0, .cumulative = 0}};
+    t.expect(refused.monitor.fault() == AirFault::InvalidParameters,
+             "seuils refusés : défaut dès la construction");
+    const AirVerdict verdict = refused.step(10ms, 0, false);
+    t.expect(verdict.fault == AirFault::InvalidParameters && !verdict.alarm,
+             "défaut verrouillé, sans alarme, même avec des entrées valides");
+}
+
+void bubble(Expectations& t) {
+    {
+        Bench bench;
+        for (int i = 0; i < 49; ++i) {
+            bench.step(10ms, microlitre, true);
+        }
+        t.expect(!bench.last.alarm && !bench.last.fault && bench.monitor.bubbleVolume() == 49'000,
+                 "49 µL d'air devant le détecteur : aucune alarme");
+        bench.step(10ms, microlitre, true);
+        t.expect(bench.last.alarm == AirAlarm::Bubble && !bench.last.fault &&
+                     bench.monitor.bubbleVolume() == 50'000,
+                 "50 µL : alarme de bulle, au seuil exact");
+        bench.step(10ms, 0, false);
+        t.expect(bench.last.alarm == AirAlarm::Bubble && bench.monitor.alarm() == AirAlarm::Bubble,
+                 "alarme verrouillée : le détecteur ne voit plus d'air");
+    }
+    {
+        Bench bench{{.bubble = 20'000, .cumulative = 100'000}};
+        for (int i = 0; i < 19; ++i) {
+            bench.step(10ms, microlitre, true);
+        }
+        t.expect(!bench.last.alarm, "seuil abaissé à 20 µL : 19 µL sans alarme");
+        bench.step(10ms, microlitre, true);
+        t.expect(bench.last.alarm == AirAlarm::Bubble, "seuil abaissé à 20 µL : alarme à 20 µL");
+    }
+    {
+        // Deux bulles de 30 µL séparées par du liquide : aucune n'atteint 50 µL.
+        Bench bench;
+        bench.puff(30 * microlitre);
+        t.expect(bench.monitor.bubbleVolume() == 0,
+                 "le détecteur ne voit plus d'air : la bulle repart de zéro");
+        bench.puff(30 * microlitre);
+        t.expect(!bench.last.alarm, "deux bulles de 30 µL : aucune alarme de bulle");
+        t.expect(bench.monitor.cumulatedVolume() == 60'000, "elles s'ajoutent au cumul");
+    }
+    {
+        // Du liquide sans air, quel que soit son volume, ne compte pas.
+        Bench bench;
+        bench.step(10ms, 10'000 * microlitre, false);
+        t.expect(!bench.last.alarm && bench.monitor.bubbleVolume() == 0 &&
+                     bench.monitor.cumulatedVolume() == 0,
+                 "10 mL de liquide devant le détecteur : ni bulle ni cumul");
+    }
+    {
+        // Un volume énorme en une période : l'alarme, et les volumes saturent sans déborder.
+        Bench bench;
+        bench.step(10ms, 2'000'000'000'000, true);
+        t.expect(bench.last.alarm == AirAlarm::Bubble &&
+                     bench.monitor.bubbleVolume() == 1'000'000'000'000 &&
+                     bench.monitor.cumulatedVolume() == 1'000'000'000'000,
+                 "volume démesuré : alarme, volumes saturés");
+        bench.step(10ms, 2'000'000'000'000, true);
+        t.expect(bench.monitor.bubbleVolume() == 1'000'000'000'000 &&
+                     bench.monitor.cumulatedVolume() == 1'000'000'000'000,
+                 "volumes toujours saturés à l'appel suivant");
+    }
+}
+
+void cumulative(Expectations& t) {
+    {
+        // Une bulle de 30 µL toutes les 20 s : le cumul atteint 1 mL à la 34e bulle, à 11 min.
+        Bench bench;
+        bool alarmed = false;
+        for (int bubbleNumber = 1; bubbleNumber <= 34 && !alarmed; ++bubbleNumber) {
+            for (int i = 0; i < 2'000 && !alarmed; ++i) {
+                const std::uint64_t chased = i < 30 ? microlitre : 0;
+                bench.step(10ms, chased, i < 30);
+                alarmed = bench.last.alarm.has_value();
+            }
+            if (!alarmed) {
+                t.expect(bench.monitor.cumulatedVolume() <=
+                             static_cast<std::uint64_t>(bubbleNumber) * 30'000,
+                         std::format("cumul après {} bulles", bubbleNumber));
+            }
+        }
+        t.expect(bench.last.alarm == AirAlarm::Cumulative && !bench.last.fault &&
+                     bench.monitor.cumulatedVolume() == 1'000'000 &&
+                     bench.monitor.bubbleVolume() == 10'000,
+                 "alarme de cumul à 1 mL exactement, sans bulle unitaire (10 µL en cours)");
+    }
+    {
+        // Une bulle de 30 µL par minute pendant 40 min : 16 tranches au plus, 480 µL.
+        Bench bench;
+        for (int minute = 0; minute < 40; ++minute) {
+            bench.puff(30 * microlitre);
+            bench.idle(59'800ms);
+        }
+        t.expect(!bench.last.alarm && bench.monitor.cumulatedVolume() <= 480'000,
+                 "1 mL réparti sur plus de 15 min : jamais d'alarme de cumul");
+    }
+    {
+        // 840 µL en 4,2 s, puis 160 µL à 14 min 50 s : tout est dans la fenêtre de 15 min.
+        Bench bench;
+        for (int i = 0; i < 21; ++i) {
+            bench.puff(40 * microlitre);
+        }
+        t.expect(bench.monitor.cumulatedVolume() == 840'000 && !bench.last.alarm,
+                 "840 µL en 4,2 s : sous le seuil");
+        bench.idle(885'000ms);
+        for (int i = 0; i < 3; ++i) {
+            bench.puff(40 * microlitre);
+        }
+        t.expect(!bench.last.alarm && bench.monitor.cumulatedVolume() == 960'000,
+                 "120 µL de plus : 960 µL, 1 mL pas encore atteint");
+        bench.puff(40 * microlitre);
+        t.expect(bench.last.alarm == AirAlarm::Cumulative,
+                 "160 µL de plus en moins de 15 min : alarme de cumul");
+    }
+    {
+        // Les mêmes 840 µL, puis 160 µL après 16 min : la première tranche est oubliée.
+        Bench bench;
+        for (int i = 0; i < 21; ++i) {
+            bench.puff(40 * microlitre);
+        }
+        bench.idle(960'000ms);
+        t.expect(bench.monitor.cumulatedVolume() == 0,
+                 "après 16 min, la tranche des 840 µL est oubliée");
+        for (int i = 0; i < 4; ++i) {
+            bench.puff(40 * microlitre);
+        }
+        t.expect(!bench.last.alarm && bench.monitor.cumulatedVolume() == 160'000,
+                 "160 µL de plus : aucune alarme, les 840 µL sont hors fenêtre");
+    }
+}
+
+void faults(Expectations& t) {
+    {
+        Bench bench;
+        const AirVerdict lost = bench.step(10ms, 0, std::nullopt);
+        const AirVerdict later = bench.step(10ms, 0, false);
+        t.expect(lost.fault == AirFault::DetectorUnavailable && !lost.alarm &&
+                     later.fault == AirFault::DetectorUnavailable,
+                 "détecteur muet : défaut verrouillé, même si la lecture revient");
+    }
+    {
+        Bench bench;
+        bench.step(10ms, 50 * microlitre, true);
+        const AirVerdict lost = bench.step(10ms, 0, std::nullopt);
+        t.expect(lost.alarm == AirAlarm::Bubble && lost.fault == AirFault::DetectorUnavailable,
+                 "défaut après une alarme : l'alarme reste signalée");
+    }
+    for (const auto elapsed : {0ms, 100ms}) {
+        Bench bench;
+        t.expect(!bench.step(elapsed, 0, false).fault,
+                 std::format("intervalle de {} admis", elapsed));
+    }
+    for (const auto elapsed : {-1ms, 101ms}) {
+        Bench bench;
+        t.expect(bench.step(elapsed, 0, false).fault == AirFault::InvalidStep,
+                 std::format("intervalle de {} refusé", elapsed));
+    }
+    {
+        Bench bench;
+        bench.step(10ms, 5 * microlitre, false);
+        t.expect(!bench.step(10ms, 0, false).fault, "volume chassé inchangé : admis");
+        bench.delivered -= 1;
+        t.expect(bench.step(10ms, 0, false).fault == AirFault::VolumeRegressed,
+                 "volume chassé qui décroît : défaut");
+        t.expect(bench.step(10ms, 10 * microlitre, false).fault == AirFault::VolumeRegressed,
+                 "défaut verrouillé");
+    }
+}
+
+} // namespace
+
+int main() {
+    return Expectations{}.run([](Expectations& t) {
+        parameters(t);
+        bubble(t);
+        cumulative(t);
+        faults(t);
+    });
+}
