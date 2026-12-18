@@ -16,7 +16,8 @@ export import clepsydre.safety.supervision;
 // circuit d'alarme autonome, armement de ce circuit. Conception détaillée :
 // docs/design/safety-outputs.md.
 //
-// Les deux signaux sont des créneaux : un niveau change à chaque période où ce logiciel s'exécute.
+// Les deux signaux sont des créneaux de fréquences différentes : le signal de vie change à chaque
+// période où ce logiciel s'exécute, la validation toutes les deux périodes.
 // Un processeur bloqué, réinitialisé ou hors tension cesse de les produire, et le matériel
 // retombe dans le sens sûr : moteur non validé, alarme sur réserve si le circuit est armé. Ce
 // module ne dépend ni du matériel ni du logiciel de commande ; la sortie est un niveau, que le
@@ -35,7 +36,7 @@ enum class SafeCause : std::uint8_t {
 // Ce que le canal de sécurité sait à cette période.
 struct OutputInputs {
     bool validated = false;    // la porte de programmation valide le moteur (perfusion, purge)
-    bool stopped = false;      // arrêt normal ou fin de perfusion : le circuit peut être désarmé
+    bool stopped = false;      // plus de perfusion : arrêt, fin, ou programmation figée sans moteur
     bool commandAlive = false; // un signal de vie du processeur de commande est arrivé
     std::optional<SupervisionAlarm> alarm;
     std::optional<SupervisionFault> fault;
@@ -69,7 +70,7 @@ public:
 private:
     std::optional<SafeCause> cause_;
     bool armed_ = false;
-    bool phase_ = false;
+    std::uint8_t count_ = 0;
     std::chrono::milliseconds silence_{};
 };
 

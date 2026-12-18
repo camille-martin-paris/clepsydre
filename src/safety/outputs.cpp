@@ -10,33 +10,47 @@ module clepsydre.safety.outputs;
 
 namespace clepsydre::safety {
 
+// Les deux unités jugent de la même façon un intervalle valide.
+static_assert(OutputController::maxStep == Supervisor::maxStep);
+
 OutputLevels OutputController::update(std::chrono::milliseconds elapsed,
                                       const OutputInputs& inputs) noexcept {
     const bool validStep = elapsed >= std::chrono::milliseconds{0} && elapsed <= maxStep;
-    silence_ = inputs.commandAlive ? std::chrono::milliseconds{0} : silence_ + elapsed;
+    // Le silence ne s'accumule que sur un intervalle de confiance et tant qu'aucune cause n'est
+    // gardée : un intervalle négatif ne doit pas le raccourcir, un intervalle énorme ne le fait
+    // pas déborder.
+    if (inputs.commandAlive) {
+        silence_ = std::chrono::milliseconds{0};
+    } else if (validStep && !cause_) {
+        silence_ += elapsed;
+    }
     if (!cause_) {
-        // Première cause gardée ; l'alarme du superviseur prime sur son défaut.
+        // Première cause gardée. L'alarme du superviseur prime sur son défaut, puis l'intervalle
+        // invalide, dont le silence ne dit rien, puis la perte du processeur de commande.
         if (inputs.alarm) {
             cause_ = SafeCause::SupervisionAlarm;
         } else if (inputs.fault) {
             cause_ = SafeCause::SupervisionFault;
-        } else if (silence_ > linkTimeout) {
-            cause_ = SafeCause::LinkLost;
         } else if (!validStep) {
             cause_ = SafeCause::InvalidStep;
+        } else if (silence_ > linkTimeout) {
+            cause_ = SafeCause::LinkLost;
         }
     }
-    if (!cause_) {
-        if (inputs.validated) {
-            // Armé avant que le moteur ne soit validé, et jusqu'à l'arrêt normal.
-            armed_ = true;
-        } else if (inputs.stopped) {
-            armed_ = false;
-        }
+    // Le moteur n'est validé qu'une période après l'armement : le circuit est armé avant que le
+    // pilote ne puisse tourner, quel que soit l'ordre dans lequel la cible écrit les sorties.
+    const bool wasArmed = armed_;
+    if (inputs.validated) {
+        armed_ = true;
+    } else if (inputs.stopped && !cause_) {
+        armed_ = false;
     }
-    phase_ = !phase_;
-    return {.validation = phase_ && inputs.validated && !cause_.has_value(),
-            .alive = phase_,
+    // Deux motifs différents : un défaut qui ferait suivre les deux lignes à un même niveau ne
+    // passe pas pour un fonctionnement normal. Le signal de vie change à chaque période, la
+    // validation toutes les deux.
+    ++count_;
+    return {.validation = (count_ & 2U) != 0 && inputs.validated && wasArmed && !cause_,
+            .alive = (count_ & 1U) != 0,
             .armed = armed_,
             .alarm = armed_ && cause_.has_value()};
 }

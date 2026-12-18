@@ -10,6 +10,7 @@
 #include <expect.hpp>
 #include <format>
 #include <optional>
+#include <string>
 
 import clepsydre.safety.outputs;
 
@@ -34,8 +35,8 @@ OutputInputs running() {
 void squareWaves(Expectations& t) {
     OutputController controller;
     // Moteur non validé : aucun créneau de validation, mais le signal de vie bat.
-    bool aliveChanges = true;
     bool previous = false;
+    bool aliveChanges = true;
     for (int i = 0; i < 6; ++i) {
         const OutputLevels levels = controller.update(10ms, healthy());
         t.expect(!levels.validation && !levels.armed && !levels.alarm,
@@ -45,20 +46,29 @@ void squareWaves(Expectations& t) {
     }
     t.expect(aliveChanges, "le signal de vie change à chaque période");
 
-    // Moteur validé : le créneau de validation bat, à la moitié de la fréquence au plus.
-    int highs = 0;
-    int lows = 0;
-    bool last = true;
-    bool toggling = true;
-    for (int i = 0; i < 10; ++i) {
+    // Moteur validé : le circuit est armé à la première période, la validation ne bat que dès la
+    // suivante, avec son propre motif (deux périodes par niveau).
+    bool armedAlways = true;
+    bool validationBeforeArming = false;
+    std::string pattern;
+    bool aliveToggles = true;
+    for (int i = 0; i < 12; ++i) {
         const OutputLevels levels = controller.update(10ms, running());
-        (levels.validation ? highs : lows) += 1;
-        toggling = toggling && levels.alive != previous;
+        armedAlways = armedAlways && levels.armed;
+        if (i == 0) {
+            validationBeforeArming = levels.validation;
+        }
+        pattern += levels.validation ? '1' : '0';
+        aliveToggles = aliveToggles && levels.alive != previous;
         previous = levels.alive;
-        last = levels.armed;
     }
-    t.expect(highs == 5 && lows == 5 && toggling && last,
-             "moteur validé : validation en créneau, signal de vie, circuit armé");
+    t.expect(armedAlways && !validationBeforeArming,
+             "circuit armé dès la première période validée, validation jamais avant lui");
+    t.expect(aliveToggles, "le signal de vie bat toujours, moteur validé");
+    t.expect(
+        pattern == "000110011001",
+        std::format("validation : deux périodes par niveau, dès la deuxième période (trouvé : {})",
+                    pattern));
 }
 
 void arming(Expectations& t) {
@@ -132,6 +142,40 @@ void linkLoss(Expectations& t) {
     t.expect(!resets.cause(), "un signe de vie remet le silence à zéro");
 }
 
+void orderAndArming(Expectations& t) {
+    // Un intervalle invalide sans signe de vie : l'intervalle est la cause, pas le silence.
+    OutputController stall;
+    static_cast<void>(stall.update(10ms, running()));
+    OutputInputs silent = running();
+    silent.commandAlive = false;
+    static_cast<void>(stall.update(400ms, silent));
+    t.expect(stall.cause() == SafeCause::InvalidStep,
+             "400 ms sans signe de vie : intervalle invalide");
+    static_cast<void>(stall.update(10ms, silent));
+    t.expect(stall.cause() == SafeCause::InvalidStep, "la cause gardée ne change pas");
+
+    // Une cause dès la première période validée : le circuit est armé, l'alarme retentit.
+    OutputController first;
+    OutputInputs inputs = running();
+    inputs.fault = SupervisionFault::PositionUnavailable;
+    const OutputLevels levels = first.update(10ms, inputs);
+    t.expect(levels.armed && levels.alarm && !levels.validation,
+             "défaut à la première période validée : armé et alarme");
+
+    // Fin de purge : programmation figée sans moteur, le circuit est désarmé.
+    OutputController purge;
+    static_cast<void>(purge.update(10ms, running()));
+    OutputInputs idle = healthy();
+    idle.stopped = true;
+    t.expect(!purge.update(10ms, idle).armed, "fin de purge : circuit désarmé");
+
+    // Validé et arrêt à la fois : le moteur validé prime, le circuit reste armé.
+    OutputController both;
+    OutputInputs conflict = running();
+    conflict.stopped = true;
+    t.expect(both.update(10ms, conflict).armed, "validé et arrêté à la fois : armé");
+}
+
 void steps(Expectations& t) {
     for (const auto elapsed : {0ms, 100ms}) {
         OutputController controller;
@@ -155,6 +199,7 @@ int main() {
         arming(t);
         safeState(t);
         linkLoss(t);
+        orderAndArming(t);
         steps(t);
     });
 }
