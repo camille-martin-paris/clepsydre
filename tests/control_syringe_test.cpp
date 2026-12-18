@@ -86,7 +86,7 @@ void classification(Expectations& t) {
           SyringeSettings{.diameter = 16'500, .tolerance = 500, .confirmation = 501ms}}) {
         t.expect(is(classify(healthy(), refused), SyringeCause::InvalidSettings),
                  "réglages refusés : aucune seringue n'est conforme, même celle qui l'est");
-        SyringeReadings none;
+        const SyringeReadings none;
         t.expect(is(classify(none, refused), SyringeCause::InvalidSettings),
                  "réglages refusés prime sur l'absence de seringue");
     }
