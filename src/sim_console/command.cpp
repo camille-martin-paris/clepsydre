@@ -150,9 +150,11 @@ std::string_view syringeCauseName(control::SyringeCause cause) {
     case control::SyringeCause::PlungerNotCaptured:
         return "piston non capturé";
     case control::SyringeCause::ModelMismatch:
+        return "diamètre différent du modèle choisi";
+    case control::SyringeCause::InvalidSettings:
         break;
     }
-    return "diamètre différent du modèle choisi";
+    return "réglages du modèle de seringue refusés";
 }
 
 // Volume chassé par le pousseur depuis la fin du rattrapage, en nanolitres, déduit des pas
