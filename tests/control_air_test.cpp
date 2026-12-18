@@ -173,6 +173,24 @@ void bubble(Expectations& t) {
                  "front arrière de 51 µL après des relevés d'air à volume nul : alarme");
     }
     {
+        // Interruption de plusieurs périodes après des relevés d'air qui n'ont rien chassé : le
+        // volume chassé pendant l'interruption est de l'air tant que 5 µL de liquide ne se sont pas
+        // écoulés, même si la bulle vaut encore 0.
+        Bench bench;
+        bench.step(10ms, 0, true);
+        bench.step(10ms, 0, false);
+        bench.step(10ms, 3 * microlitre, false);
+        bench.step(10ms, 10 * microlitre, true);
+        t.expect(bench.monitor.bubbleVolume() == 13'000,
+                 "air, interruption de 3 µL, air de 10 µL : une seule bulle de 13 µL");
+        Bench separated;
+        separated.step(10ms, 0, true);
+        separated.step(10ms, 6 * microlitre, false);
+        separated.step(10ms, 10 * microlitre, true);
+        t.expect(separated.monitor.bubbleVolume() == 10'000,
+                 "6 µL de liquide entre les deux : deux bulles distinctes");
+    }
+    {
         // Front arrière : 2 µL chassés pendant la période où la lecture tombe à faux, alors que la
         // bulle passait encore devant le détecteur.
         Bench bench;

@@ -117,6 +117,7 @@ private:
     std::uint64_t bubble_ = 0;
     std::uint64_t gap_ = 0; // volume chassé sans air depuis la dernière lecture d'air
     bool wasAir_ = false;   // la lecture précédente voyait de l'air
+    bool inBubble_ = false; // une bulle est en cours, même si elle n'a encore rien chassé
     std::uint64_t delivered_ = 0;
 };
 

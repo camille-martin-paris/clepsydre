@@ -88,16 +88,18 @@ AirVerdict AirMonitor::update(std::chrono::milliseconds elapsed, std::uint64_t d
     if (*detected) {
         addAir(gap_ + chased);
         gap_ = 0;
+        inBubble_ = true;
     } else if (wasAir_) {
         // Front arrière : le volume chassé pendant la période où la lecture tombe à faux peut
         // encore être de l'air, même si les périodes d'air n'ont encore rien chassé. Il est
         // compté, au plus d'une période de volume en excès.
         addAir(chased);
-    } else if (bubble_ > 0) {
+    } else if (inBubble_) {
         gap_ += chased;
         if (gap_ >= bubbleGap) {
             bubble_ = 0;
             gap_ = 0;
+            inBubble_ = false;
         }
     }
     wasAir_ = *detected;
