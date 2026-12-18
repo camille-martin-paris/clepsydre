@@ -56,10 +56,12 @@ struct Bench {
         return last;
     }
 
+    // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
     Supervisor supervisor;
     double volume = 0.0; // volume réellement chassé, en nanolitres
     std::chrono::milliseconds elapsed{};
     SupervisionVerdict last;
+    // NOLINTEND(misc-non-private-member-variables-in-classes)
 };
 
 void parameters(Expectations& t) {
@@ -214,6 +216,9 @@ void speed(Expectations& t) {
         const SupervisionVerdict later = bench.supervisor.update(10ms, Mode::None, 0);
         t.expect(later.alarm == SupervisionAlarm::SpeedExceeded && !later.fault,
                  "alarme verrouillée : elle reste signalée aux appels suivants");
+        t.expect(bench.supervisor.alarm() == SupervisionAlarm::SpeedExceeded &&
+                     !bench.supervisor.fault(),
+                 "accesseurs : alarme levée, aucun défaut");
     }
     {
         // Mode sans débit attendu, piston immobile : rien.

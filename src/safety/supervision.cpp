@@ -56,10 +56,9 @@ std::uint64_t Supervisor::rateOf(Mode mode) const noexcept {
         return rates_.kvo;
     case Mode::Purge:
         return rates_.purge;
-    case Mode::None:
-        break;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 // Les plages de la géométrie et de la position gardent le produit sous 2 × 10¹⁶.
@@ -83,7 +82,7 @@ std::optional<SupervisionAlarm> Supervisor::bolus(Mode mode) noexcept {
     // Volume confirmé, avec la marge de SYS-REQ-001, et deux pas du capteur de position.
     const std::int64_t allowance = volumeOf(2 * std::int64_t{geometry_.resolution});
     const std::int64_t limit =
-        std::int64_t{rates_.bolusVolume} * 1'000 * (100 + volumePercent) / 100 + allowance;
+        (std::int64_t{rates_.bolusVolume} * 1'000 * (100 + volumePercent) / 100) + allowance;
     if (measured_ - *bolusOrigin_ > limit) {
         return SupervisionAlarm::BolusOverrun;
     }
@@ -145,7 +144,7 @@ SupervisionVerdict Supervisor::update(std::chrono::milliseconds elapsed, Mode mo
     }
     measured_ = volumeOf(*position - origin_);
     const std::uint64_t total =
-        remainder_ + rateOf(mode) * static_cast<std::uint64_t>(elapsed.count());
+        remainder_ + (rateOf(mode) * static_cast<std::uint64_t>(elapsed.count()));
     expected_ += total / rateTimeDivisor;
     remainder_ = total % rateTimeDivisor;
     sinceSample_ += elapsed;
