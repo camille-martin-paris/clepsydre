@@ -4,8 +4,6 @@
 module;
 
 #include <chrono>
-#include <cstdint>
-#include <optional>
 
 module clepsydre.safety.selftest;
 
@@ -87,16 +85,26 @@ TestVerdict StartupTest::update(std::chrono::milliseconds elapsed,
     }
     timer_ += elapsed;
     const Spec spec = specOf(phase_);
-    // Aucun courant dans l'avertisseur tant que seule la coupure est testée.
-    if (spec.onValidation && readings.alarmCurrent) {
-        failure_ = TestFailure::SpuriousAlarm;
+    // La ligne qu'aucune phase n'attend reste au repos : le courant de l'avertisseur pendant la
+    // coupure, le niveau de validation pendant l'alarme (le moteur n'y est jamais validé).
+    if (spec.onValidation ? readings.alarmCurrent : readings.validation) {
+        failure_ = spec.onValidation ? TestFailure::SpuriousAlarm : TestFailure::SpuriousValidation;
         phase_ = TestPhase::Failed;
-    } else if ((spec.onValidation ? readings.validation : readings.alarmCurrent) == spec.expected) {
-        phase_ = next(phase_);
-        timer_ = std::chrono::milliseconds{0};
-    } else if (timer_ > spec.delay) {
+        return verdict();
+    }
+    // Le délai est une borne : un effet qui arrive après lui est un échec.
+    if (timer_ > spec.delay) {
         failure_ = spec.failure;
         phase_ = TestPhase::Failed;
+        return verdict();
+    }
+    // Deux relevés consécutifs : un relevé isolé, parasite ou périmé, ne vaut pas l'effet.
+    const bool observed = (spec.onValidation ? readings.validation : readings.alarmCurrent);
+    agreeing_ = observed == spec.expected ? agreeing_ + 1 : 0;
+    if (agreeing_ >= confirmSamples) {
+        phase_ = next(phase_);
+        timer_ = std::chrono::milliseconds{0};
+        agreeing_ = 0;
     }
     return verdict();
 }

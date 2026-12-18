@@ -9,16 +9,15 @@ module;
 
 export module clepsydre.safety.selftest;
 
-// Tests de coupure et d'alarme autonome au démarrage (#29, ADR 0003, « Alarme de repli » : « Test
-// », SW-REQ-010, SYS-REQ-017, SYS-REQ-020). Conception détaillée : docs/design/safety-selftest.md.
+// Tests de coupure et d'alarme autonome au démarrage (#29, ADR 0003, section « Alarme de repli »,
+// SW-REQ-010, SYS-REQ-017, SYS-REQ-020). Conception détaillée : docs/design/safety-selftest.md.
 //
 // À chaque démarrage, avant toute perfusion, le canal de sécurité vérifie les deux chaînes dont
 // dépend l'état sûr, par leur effet mesuré et non par leur commande :
-//  1. la coupure : le créneau de validation fait monter le niveau de validation du pilote, son
-//  arrêt
-//     le fait retomber ;
-//  2. l'alarme autonome : le circuit armé, sans signal de vie, fait passer un courant dans
-//     l'avertisseur ; désarmé, il n'en passe plus.
+//   1. la coupure : le créneau de validation fait monter le niveau de validation du pilote, son
+//      arrêt le fait retomber ;
+//   2. l'alarme autonome : le circuit armé, sans signal de vie, fait passer un courant dans
+//      l'avertisseur ; désarmé, il n'en passe plus.
 // Un échec, y compris un délai dépassé, met la pompe hors service : l'état est verrouillé. Ce
 // module ne dépend ni du matériel ni de la commande ; il rend ce qu'il faut écrire sur les sorties
 // et reçoit ce qui est mesuré.
@@ -42,6 +41,7 @@ enum class TestFailure : std::uint8_t {
     AlarmNotReleased = 4,      // circuit désarmé : le courant persiste
     SpuriousAlarm = 5,         // courant dans l'avertisseur pendant le test de la coupure
     InvalidStep = 6,           // intervalle négatif ou supérieur à maxStep
+    SpuriousValidation = 7,    // niveau de validation du pilote pendant le test de l'alarme
 };
 
 // Ce que le test commande sur les sorties.
@@ -74,6 +74,9 @@ public:
     static constexpr std::chrono::milliseconds alarmDelay{1'000};
     static constexpr std::chrono::milliseconds releaseDelay{500};
 
+    // Relevés consécutifs conformes pour valoir l'effet ; ils comptent dans le délai.
+    static constexpr int confirmSamples = 2;
+
     // À appeler à chaque période, avec l'intervalle écoulé et les mesures.
     [[nodiscard]] TestVerdict update(std::chrono::milliseconds elapsed,
                                      const TestReadings& readings) noexcept;
@@ -91,6 +94,7 @@ private:
     TestPhase phase_ = TestPhase::CutoffEnable;
     std::optional<TestFailure> failure_;
     std::chrono::milliseconds timer_{};
+    int agreeing_ = 0;
 };
 
 } // namespace clepsydre::safety
