@@ -128,8 +128,6 @@ public:
 
 private:
     void clearKeys() noexcept;
-    [[nodiscard]] bool take(std::optional<std::chrono::milliseconds>& at,
-                            std::chrono::milliseconds now) const noexcept;
 
     PumpLimits limits_;
     GateState state_ = GateState::Empty;

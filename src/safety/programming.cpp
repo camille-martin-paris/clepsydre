@@ -15,6 +15,13 @@ namespace {
 
 constexpr std::uint64_t nanolitresPerMicrolitre = 1'000;
 
+// Un appui frais, consommé : il n'autorise qu'un changement.
+bool take(std::optional<std::chrono::milliseconds>& at, std::chrono::milliseconds now) noexcept {
+    const bool fresh = at && now - *at <= ProgrammingGate::keyWindow;
+    at.reset(); // un appui n'autorise qu'un changement
+    return fresh;
+}
+
 } // namespace
 
 bool validProgramming(const Programming& programming) noexcept {
@@ -90,13 +97,6 @@ void ProgrammingGate::clearKeys() noexcept {
     startAt_.reset();
     bolusAt_.reset();
     purgeAt_.reset();
-}
-
-bool ProgrammingGate::take(std::optional<std::chrono::milliseconds>& at,
-                           std::chrono::milliseconds now) const noexcept {
-    const bool fresh = at && now - *at <= keyWindow;
-    at.reset(); // un appui n'autorise qu'un changement
-    return fresh;
 }
 
 std::optional<Refusal> ProgrammingGate::request(Request kind, std::uint32_t volume,
