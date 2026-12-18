@@ -365,9 +365,10 @@ void lineSupervision(Expectations& t) {
         std::string_view cause;
     };
 
-    for (const Fault& fault :
-         {Fault{"berceau absente", "1"}, Fault{"berceau mal-placee", "2"},
-          Fault{"piston libere", "3"}, Fault{"capteur diametre decale 2", "4"}}) {
+    for (const Fault& fault : {Fault{.line = "berceau absente", .cause = "1"},
+                               Fault{.line = "berceau mal-placee", .cause = "2"},
+                               Fault{.line = "piston libere", .cause = "3"},
+                               Fault{.line = "capteur diametre decale 2", .cause = "4"}}) {
         std::ostringstream out;
         sim::Console console{out};
         for (const std::string_view line : {"programmer 25 20", "demarrer", "avance 30s"}) {
