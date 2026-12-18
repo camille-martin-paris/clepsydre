@@ -20,7 +20,15 @@ namespace {
 // débordent jamais.
 constexpr std::uint64_t saturation = 1'000'000'000'000;
 
+// L'hypothèse de update() : un intervalle admis ne franchit jamais plus d'une limite de tranche.
+static_assert(AirMonitor::maxStep < AirMonitor::slice);
+
 } // namespace
+
+void AirMonitor::addAir(std::uint64_t volume) noexcept {
+    bubble_ = std::min(bubble_ + volume, saturation);
+    currentSlice() = std::min(currentSlice() + volume, saturation);
+}
 
 bool validAirSettings(const AirSettings& settings) noexcept {
     return settings.bubble >= minBubbleThreshold && settings.bubble <= maxBubbleThreshold &&
@@ -78,11 +86,22 @@ AirVerdict AirMonitor::update(std::chrono::milliseconds elapsed, std::uint64_t d
     }
 
     if (*detected) {
-        bubble_ = std::min(bubble_ + chased, saturation);
-        currentSlice() = std::min(currentSlice() + chased, saturation);
-    } else {
-        bubble_ = 0;
+        addAir(gap_ + chased);
+        gap_ = 0;
+    } else if (bubble_ > 0) {
+        if (wasAir_) {
+            // Front arrière : le volume chassé pendant la période où la lecture tombe à faux peut
+            // encore être de l'air. Il est compté, au plus d'une période de volume en excès.
+            addAir(chased);
+        } else {
+            gap_ += chased;
+            if (gap_ >= bubbleGap) {
+                bubble_ = 0;
+                gap_ = 0;
+            }
+        }
     }
+    wasAir_ = *detected;
 
     if (!alarm_) {
         if (bubble_ >= settings_.bubble) {

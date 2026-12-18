@@ -74,6 +74,12 @@ public:
     static constexpr std::chrono::seconds slice{60};
     static constexpr std::size_t sliceCount = 16;
 
+    // Volume de liquide, sans air, que le pousseur doit chasser pour que deux lectures d'air soient
+    // deux bulles : une lecture parasite du détecteur (reflet, mousse) ne coupe pas une bulle. Le
+    // liquide chassé dans l'intervalle est compté comme de l'air si la bulle reprend : une lecture
+    // qui retombe à faux ne peut que rapprocher l'alarme.
+    static constexpr std::uint64_t bubbleGap = 5'000; // 5 µL, en nanolitres
+
     // delivered : volume cumulé chassé par le pousseur, en nanolitres, à la construction.
     AirMonitor(const AirSettings& settings, std::uint64_t delivered) noexcept;
 
@@ -87,7 +93,9 @@ public:
 
     [[nodiscard]] std::optional<AirFault> fault() const noexcept { return fault_; }
 
-    // Volume d'air de la bulle en cours devant le détecteur, en nanolitres.
+    // Volume d'air de la bulle en cours, en nanolitres : le volume chassé pendant que le détecteur
+    // voit de l'air, y compris la période de la fin de bulle (front arrière) et les interruptions
+    // de moins de bubbleGap.
     [[nodiscard]] std::uint64_t bubbleVolume() const noexcept { return bubble_; }
 
     // Volume d'air cumulé sur la fenêtre, en nanolitres.
@@ -98,6 +106,7 @@ private:
 
     AirVerdict fail(AirFault fault) noexcept;
     [[nodiscard]] std::uint64_t& currentSlice() noexcept;
+    void addAir(std::uint64_t volume) noexcept;
 
     AirSettings settings_;
     std::optional<AirAlarm> alarm_;
@@ -106,6 +115,8 @@ private:
     std::size_t current_ = 0;
     std::chrono::milliseconds sliceTime_{};
     std::uint64_t bubble_ = 0;
+    std::uint64_t gap_ = 0; // volume chassé sans air depuis la dernière lecture d'air
+    bool wasAir_ = false;   // la lecture précédente voyait de l'air
     std::uint64_t delivered_ = 0;
 };
 

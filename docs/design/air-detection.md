@@ -41,9 +41,12 @@ SYS-REQ-007 n'admet de configuration qu'**à la baisse** : `validAirSettings()` 
 
 ## Bulle unitaire
 
-Tant que le détecteur voit de l'air, le volume chassé s'ajoute à la bulle en cours. Dès que le détecteur ne voit plus d'air, la bulle repart de zéro : deux bulles séparées par du liquide sont comptées chacune. L'alarme se déclenche quand la bulle en cours atteint `bubble`, au seuil exact et non au-delà : à 50 µL, pas à 51.
+Tant que le détecteur voit de l'air, le volume chassé s'ajoute à la bulle en cours. L'alarme se déclenche quand la bulle atteint `bubble` : à 50 µL, pas à 51, dans le cas idéal où les lectures sont fidèles. Deux écarts de la lecture à la réalité sont traités du côté sûr :
 
-Le volume de liquide chassé pendant que le détecteur ne voit pas d'air ne compte nulle part.
+- **Front arrière.** Le volume chassé pendant la période où la lecture tombe à faux peut encore être de l'air : la bulle passait devant le détecteur pendant une partie de la période. Il est **compté comme de l'air**, ce qui surestime la bulle d'au plus le volume d'une période (0,56 µL pour une période de 10 ms au débit maximal de la pompe, 200 mL/h ; 5,6 µL pour les 100 ms de `maxStep`).
+- **Lecture parasite.** Un reflet ou de la mousse peut faire retomber la lecture à faux pendant quelques périodes au milieu d'une bulle. La bulle n'est **remise à zéro que lorsque le pousseur a chassé `bubbleGap` (5 µL) de liquide sans air** depuis la dernière lecture d'air : en dessous, deux lectures d'air sont une seule bulle, et le liquide chassé dans l'intervalle est compté comme de l'air. Au-delà, ce sont deux bulles, comptées chacune.
+
+Le volume de liquide chassé pendant que le détecteur ne voit pas d'air, hors front arrière et interruption d'une bulle, ne compte nulle part.
 
 ## Cumul sur 15 min
 
@@ -55,7 +58,7 @@ Un changement de tranche remet à zéro la tranche qui s'ouvre, qui contenait l'
 
 ## Défauts
 
-Tout défaut est **verrouillé** : l'appelant applique `DangerDetected` à la [machine à états](state-machine.md) (SYS-REQ-002) et le moniteur rend à chaque appel la même cause. Une alarme déclenchée avant le défaut reste signalée. Les valeurs sont stables : elles seront journalisées.
+Tout défaut est **verrouillé** : l'appelant applique `DangerDetected` à la [machine à états](state-machine.md) (SYS-REQ-002) et le moniteur rend à chaque appel la même cause. Une alarme déclenchée avant le défaut reste signalée. Les valeurs sont stables : elles seront journalisées dans le détail d'un événement `fault.air-monitor`, que le [vocabulaire](../event-vocabulary.md) ne contient pas encore : l'action est ajoutée avec l'intégration dans la commande simulée.
 
 | Défaut | Valeur | Cause |
 | --- | --- | --- |
@@ -64,11 +67,11 @@ Tout défaut est **verrouillé** : l'appelant applique `DangerDetected` à la [m
 | `DetectorUnavailable` | 3 | Aucune lecture du détecteur : de l'air passerait inaperçu |
 | `VolumeRegressed` | 4 | Le volume cumulé chassé décroît : compteur de pas incohérent |
 
-Les volumes saturent à 10¹² nL (1 000 L), bien au-delà de tout seuil : aucune somme ne déborde.
+Un intervalle de `maxStep` au plus franchit au plus une limite de tranche, ce qu'un `static_assert` garantit. Les volumes saturent à 10¹² nL (1 000 L), bien au-delà de tout seuil : aucune somme ne déborde.
 
 ## Ce que l'unité ne fait pas
 
-- **Elle n'arrête pas la perfusion** : l'appelant lit le verdict, applique `DangerDetected`, journalise l'alarme `alarm.air` avec `bubble_ul` et `cumulated_ul` ([vocabulaire](../event-vocabulary.md)) et immobilise le moteur. L'[intégration dans la commande simulée](../development/simulator.md) fait ces trois choses.
+- **Elle n'arrête pas la perfusion** : l'appelant lit le verdict, applique `DangerDetected`, journalise l'alarme `alarm.air` avec `bubble_ul` et `cumulated_ul` ([vocabulaire](../event-vocabulary.md)) et immobilise le moteur. L'intégration dans la commande simulée est faite par une pull request suivante de la pile de [#28](https://github.com/camille-martin-paris/clepsydre/issues/28) ; ce module n'est pas encore appelé.
 - **Elle ne détecte pas l'air dans la seringue** : l'air déjà dans le corps de la seringue au démarrage passe devant le détecteur comme n'importe quelle bulle. Il relève de la préparation de la seringue (purge, SYS-REQ-014).
 - **Elle ne compense pas la compliance** : le volume chassé par le pousseur est le volume délivré en régime établi. Pendant une occlusion, le pousseur avance sans que rien ne sorte ; le moniteur n'est plus appelé après l'occlusion.
 
@@ -85,8 +88,8 @@ Les volumes saturent à 10¹² nL (1 000 L), bien au-delà de tout seuil : aucun
 | Critère (IEC 62304 §5.5.4) | Couverture par les tests |
 | --- | --- |
 | Valeurs et limites | Chaque borne de chaque seuil, admise puis refusée d'un cran ; cumul égal à la bulle ; seuils par défaut |
-| Bulle unitaire | 49 µL sans alarme, 50 µL alarme au seuil exact ; seuil abaissé à 20 µL ; bulle interrompue par du liquide qui repart de zéro ; liquide sans air ignoré ; volume démesuré saturé |
-| Cumul | Bulles de 30 µL toutes les 20 s : alarme de cumul à 1 mL exactement, sans bulle unitaire ; une bulle de 30 µL par minute pendant 40 min : jamais d'alarme ; 840 µL puis 160 µL à 14 min 50 s : alarme ; les mêmes 840 µL puis 160 µL après 16 min : tranche oubliée, aucune alarme |
+| Bulle unitaire | 49 µL sans alarme, 50 µL alarme au seuil exact ; seuil abaissé à 20 µL ; bulle séparée par 10 µL de liquide qui repart de zéro ; interruption de 4,999 µL qui ne coupe pas la bulle, de 5 µL qui la coupe ; lecture parasite au milieu d'un bouchon de 51 µL : alarme ; front arrière compté ; liquide sans air ignoré ; volume démesuré saturé |
+| Cumul | Bulles de 30 µL toutes les 20 s, 31 µL comptés avec le front arrière : alarme de cumul à 1 mL exactement, sans bulle unitaire ; une bulle de 30 µL par minute pendant 40 min : jamais d'alarme ; 840 µL puis 160 µL à 14 min 50 s : alarme ; les mêmes 840 µL puis 160 µL après 16 min : tranche oubliée, aucune alarme |
 | Défauts | Seuils refusés, détecteur muet (verrouillé même si la lecture revient, alarme précédente conservée), intervalles nul et maximal admis, négatif et trop long refusés, volume décroissant |
 | Couverture structurelle | 100 % des régions et des branches visés, sans exclusion (tâche CI `coverage`) |
 
@@ -95,6 +98,7 @@ La vérification en boucle fermée avec le [modèle physique](../development/sim
 ## Limites
 
 - **Détecteur.** Un détecteur réel a un seuil de sensibilité, une réponse en temps et un faux positif propres, qui dépendent de sa technologie et du prolongateur ([#58](https://github.com/camille-martin-paris/clepsydre/issues/58)). Le modèle est idéal : l'unité attend du détecteur une lecture fidèle, et seul le banc dira si les seuils de 50 µL et 1 mL sont tenables avec lui (VER-009).
+- **Lecture parasite plus longue que 5 µL.** Un détecteur qui retombe à faux pendant plus de 5 µL de liquide au milieu d'une bulle la coupe en deux : seul le cumul de 1 mL la rattrape alors. Le choix de `bubbleGap` est à confirmer avec le détecteur retenu (#58).
 - **Micro-bulles.** Un détecteur qui ne voit pas les bulles de moins d'un certain volume laisse passer de l'air que le cumul ne compte pas. Le seuil de détection du capteur doit donc être au moins aussi bas que `bubble`.
 - **Fenêtre.** La fenêtre glissante est approchée à la minute près, du côté sûr (voir [Cumul](#cumul-sur-15-min)).
 - **Détection d'air et RISK-004.** La [révision de l'analyse des dangers](../requirements/preliminary-hazard-analysis.md) qui doit trancher la détection d'air (#28) reste ouverte ; cette unité implémente la mesure maintenue par la révision C.

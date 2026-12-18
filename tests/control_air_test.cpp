@@ -3,8 +3,9 @@
 
 // Détection d'air dans la ligne (#28, SYS-REQ-007) : plages des seuils ; bulle unitaire au seuil ;
 // bulle interrompue ; cumul sur la fenêtre de 15 min, découpée en tranches d'une minute ; oubli
-// des tranches anciennes ; défauts verrouillés. Les attendus sont calculés à la main : une
-// période de 10 ms qui chasse 1 000 nL, vue par le détecteur, ajoute 1 µL à la bulle.
+// des tranches anciennes ; lectures parasites du détecteur et front arrière d'une bulle ; défauts
+// verrouillés. Les attendus sont calculés à la main : une période de 10 ms qui chasse 1 000 nL, vue
+// par le détecteur, ajoute 1 µL à la bulle.
 
 #include <chrono>
 #include <cstdint>
@@ -34,10 +35,12 @@ struct Bench {
         return last;
     }
 
-    // Une bulle de volume nanolitres devant le détecteur, puis du liquide.
+    // Une bulle de volume nanolitres devant le détecteur, puis 10 µL de liquide qui la séparent de
+    // la suivante : trois relevés de 100 ms, soit 300 ms par bulle.
     void puff(std::uint64_t volume) {
         step(100ms, volume, true);
         step(100ms, 0, false);
+        step(100ms, 10 * microlitre, false);
     }
 
     // Du temps sans air, par périodes de 100 ms.
@@ -114,6 +117,58 @@ void bubble(Expectations& t) {
         t.expect(bench.monitor.cumulatedVolume() == 60'000, "elles s'ajoutent au cumul");
     }
     {
+        // Lecture parasite : le détecteur retombe à faux pendant une période toutes les ~40 µL d'un
+        // bouchon d'air. Le front arrière compte (41 µL), la bulle reprend sans perdre de volume,
+        // et l'alarme se déclenche à 51 µL au lieu de ne jamais se déclencher.
+        Bench bench;
+        for (int i = 0; i < 20; ++i) {
+            bench.step(10ms, 2 * microlitre, true);
+        }
+        bench.step(10ms, microlitre, false);
+        t.expect(bench.monitor.bubbleVolume() == 41'000 && !bench.last.alarm,
+                 "front arrière : le volume de la période comptée comme de l'air (41 µL)");
+        for (int i = 0; i < 4; ++i) {
+            bench.step(10ms, 2 * microlitre, true);
+        }
+        t.expect(bench.monitor.bubbleVolume() == 49'000 && !bench.last.alarm,
+                 "la bulle reprend après la lecture parasite : 49 µL");
+        bench.step(10ms, 2 * microlitre, true);
+        t.expect(bench.last.alarm == AirAlarm::Bubble && bench.monitor.bubbleVolume() == 51'000,
+                 "alarme de bulle malgré la lecture parasite");
+    }
+    {
+        // Interruption de 4,999 µL de liquide : la bulle continue, et le liquide est compté.
+        Bench bench;
+        bench.step(10ms, 30 * microlitre, true);
+        bench.step(10ms, 0, false);
+        bench.step(10ms, 4'999, false);
+        t.expect(bench.monitor.bubbleVolume() == 30'000,
+                 "interruption sous 5 µL : la bulle n'est pas remise à zéro");
+        bench.step(10ms, 10 * microlitre, true);
+        t.expect(bench.monitor.bubbleVolume() == 44'999 && !bench.last.alarm,
+                 "la bulle reprend : l'interruption est comptée comme de l'air");
+    }
+    {
+        // Interruption de 5 µL de liquide exactement : deux bulles.
+        Bench bench;
+        bench.step(10ms, 30 * microlitre, true);
+        bench.step(10ms, 0, false);
+        bench.step(10ms, 5'000, false);
+        t.expect(bench.monitor.bubbleVolume() == 0,
+                 "interruption de 5 µL : la bulle repart de zéro");
+        bench.step(10ms, 10 * microlitre, true);
+        t.expect(bench.monitor.bubbleVolume() == 10'000, "la nouvelle bulle ne reprend rien");
+    }
+    {
+        // Front arrière : 2 µL chassés pendant la période où la lecture tombe à faux, alors que la
+        // bulle passait encore devant le détecteur.
+        Bench bench;
+        bench.step(10ms, 49 * microlitre, true);
+        bench.step(10ms, 2 * microlitre, false);
+        t.expect(bench.last.alarm == AirAlarm::Bubble && bench.monitor.bubbleVolume() == 51'000,
+                 "front arrière à 49 µL, 2 µL chassés : 51 µL, alarme");
+    }
+    {
         // Du liquide sans air, quel que soit son volume, ne compte pas.
         Bench bench;
         bench.step(10ms, 10'000 * microlitre, false);
@@ -138,44 +193,46 @@ void bubble(Expectations& t) {
 
 void cumulative(Expectations& t) {
     {
-        // Une bulle de 30 µL toutes les 20 s : le cumul atteint 1 mL à la 34e bulle, à 11 min.
+        // Une bulle de 30 µL toutes les 20 s, suivie de 10 µL de liquide : la première période de
+        // liquide est la fin de la bulle et compte comme de l'air, soit 31 µL par bulle. Le cumul
+        // atteint 1 mL à la 33e bulle (32 × 31 = 992 µL, puis 8 µL), à 10 min 40 s.
         Bench bench;
         bool alarmed = false;
-        for (int bubbleNumber = 1; bubbleNumber <= 34 && !alarmed; ++bubbleNumber) {
+        for (int bubbleNumber = 1; bubbleNumber <= 40 && !alarmed; ++bubbleNumber) {
             for (int i = 0; i < 2'000 && !alarmed; ++i) {
-                const std::uint64_t chased = i < 30 ? microlitre : 0;
+                const std::uint64_t chased = i < 40 ? microlitre : 0;
                 bench.step(10ms, chased, i < 30);
                 alarmed = bench.last.alarm.has_value();
             }
             if (!alarmed) {
-                t.expect(bench.monitor.cumulatedVolume() <=
-                             static_cast<std::uint64_t>(bubbleNumber) * 30'000,
+                t.expect(bench.monitor.cumulatedVolume() ==
+                             static_cast<std::uint64_t>(bubbleNumber) * 31'000,
                          std::format("cumul après {} bulles", bubbleNumber));
             }
         }
         t.expect(bench.last.alarm == AirAlarm::Cumulative && !bench.last.fault &&
                      bench.monitor.cumulatedVolume() == 1'000'000 &&
-                     bench.monitor.bubbleVolume() == 10'000,
-                 "alarme de cumul à 1 mL exactement, sans bulle unitaire (10 µL en cours)");
+                     bench.monitor.bubbleVolume() == 8'000,
+                 "alarme de cumul à 1 mL exactement, sans bulle unitaire (8 µL en cours)");
     }
     {
         // Une bulle de 30 µL par minute pendant 40 min : 16 tranches au plus, 480 µL.
         Bench bench;
         for (int minute = 0; minute < 40; ++minute) {
             bench.puff(30 * microlitre);
-            bench.idle(59'800ms);
+            bench.idle(59'700ms);
         }
         t.expect(!bench.last.alarm && bench.monitor.cumulatedVolume() <= 480'000,
                  "1 mL réparti sur plus de 15 min : jamais d'alarme de cumul");
     }
     {
-        // 840 µL en 4,2 s, puis 160 µL à 14 min 50 s : tout est dans la fenêtre de 15 min.
+        // 840 µL en 6,3 s, puis 160 µL à 14 min 50 s : tout est dans la fenêtre de 15 min.
         Bench bench;
         for (int i = 0; i < 21; ++i) {
             bench.puff(40 * microlitre);
         }
         t.expect(bench.monitor.cumulatedVolume() == 840'000 && !bench.last.alarm,
-                 "840 µL en 4,2 s : sous le seuil");
+                 "840 µL en 6,3 s : sous le seuil");
         bench.idle(885'000ms);
         for (int i = 0; i < 3; ++i) {
             bench.puff(40 * microlitre);
