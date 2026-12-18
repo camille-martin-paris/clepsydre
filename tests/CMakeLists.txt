@@ -26,6 +26,8 @@ clepsydre_add_test(control_syringe_test SOURCES control_syringe_test.cpp
     LIBRARIES clepsydre::control)
 clepsydre_add_test(safety_supervision_test SOURCES safety_supervision_test.cpp
     LIBRARIES clepsydre::safety)
+clepsydre_add_test(safety_programming_test SOURCES safety_programming_test.cpp
+    LIBRARIES clepsydre::safety)
 clepsydre_add_test(protocol_crc32_test SOURCES protocol_crc32_test.cpp LIBRARIES clepsydre::protocol)
 clepsydre_add_test(protocol_cobs_test SOURCES protocol_cobs_test.cpp LIBRARIES clepsydre::protocol)
 clepsydre_add_test(protocol_frame_test SOURCES protocol_frame_test.cpp LIBRARIES clepsydre::protocol)
