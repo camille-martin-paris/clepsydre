@@ -21,6 +21,9 @@ bool validSyringeSettings(const SyringeSettings& settings) noexcept {
 
 std::optional<SyringeCause> classify(const SyringeReadings& readings,
                                      const SyringeSettings& settings) noexcept {
+    if (!validSyringeSettings(settings)) {
+        return SyringeCause::InvalidSettings;
+    }
     if (!readings.diameter) {
         return SyringeCause::Absent;
     }
@@ -30,11 +33,10 @@ std::optional<SyringeCause> classify(const SyringeReadings& readings,
     if (!readings.captured) {
         return SyringeCause::PlungerNotCaptured;
     }
-    // Les plages des réglages gardent ces différences dans l'intervalle d'un entier de 64 bits.
-    const std::int64_t gap = static_cast<std::int64_t>(*readings.diameter) -
-                             static_cast<std::int64_t>(settings.diameter);
-    if (gap > static_cast<std::int64_t>(settings.tolerance) ||
-        gap < -static_cast<std::int64_t>(settings.tolerance)) {
+    const std::uint32_t measured = *readings.diameter;
+    const std::uint32_t gap =
+        measured > settings.diameter ? measured - settings.diameter : settings.diameter - measured;
+    if (gap > settings.tolerance) {
         return SyringeCause::ModelMismatch;
     }
     return std::nullopt;
@@ -60,25 +62,26 @@ SyringeVerdict SyringeMonitor::update(std::chrono::milliseconds elapsed, std::op
     if (elapsed < std::chrono::milliseconds{0} || elapsed > maxStep) {
         return fail(SyringeFault::InvalidStep);
     }
-    if (!seated || !captured) {
+    // Sans seringue, le berceau et la capture ne disent rien : leur silence n'est pas un défaut, la
+    // seringue est absente.
+    if (diameter && (!seated || !captured)) {
         return fail(SyringeFault::SensorUnavailable);
     }
     if (alarm_) {
         return verdict();
     }
-    const std::optional<SyringeCause> cause =
-        classify({.seated = *seated, .captured = *captured, .diameter = diameter}, settings_);
+    const std::optional<SyringeCause> cause = classify({.seated = seated.value_or(false),
+                                                        .captured = captured.value_or(false),
+                                                        .diameter = diameter},
+                                                       settings_);
     if (!cause) {
-        pending_.reset();
+        since_.reset();
         return verdict();
     }
-    if (cause == pending_) {
-        pendingFor_ += elapsed;
-    } else {
-        pending_ = cause;
-        pendingFor_ = std::chrono::milliseconds{0};
-    }
-    if (pendingFor_ >= settings_.confirmation) {
+    // La durée court dès le premier relevé fautif, quelle que soit la cause : des causes qui
+    // alternent (capteurs qui scintillent) ne remettent pas la confirmation à zéro.
+    since_ = since_ ? *since_ + elapsed : std::chrono::milliseconds{0};
+    if (*since_ >= settings_.confirmation) {
         alarm_ = cause;
     }
     return verdict();

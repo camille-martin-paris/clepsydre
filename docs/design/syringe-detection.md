@@ -41,7 +41,7 @@ Le diamètre et la tolérance de chaque modèle sont des données de la liste v�
 
 ## Classement des lectures
 
-`classify()` rend la cause qui interdit la perfusion, ou rien. Les causes sont reconnues dans cet ordre, qui est celui de leur gravité diagnostique : une cause plus haute rend les suivantes sans objet.
+`classify()` rend la cause qui interdit la perfusion, ou rien. Les réglages sont d'abord validés (ordre 0) ; les causes sont ensuite reconnues dans l'ordre de leur numéro, qui est celui de leur gravité diagnostique : une cause plus haute rend les suivantes sans objet.
 
 | Ordre | Cause | Valeur | Condition |
 | --- | --- | --- | --- |
@@ -49,6 +49,7 @@ Le diamètre et la tolérance de chaque modèle sont des données de la liste v�
 | 2 | `Misplaced` | 2 | Seringue présente, corps non tenu par le berceau |
 | 3 | `PlungerNotCaptured` | 3 | Piston non capturé par le pousseur |
 | 4 | `ModelMismatch` | 4 | Diamètre mesuré à plus de `tolerance` du diamètre attendu |
+| 0 | `InvalidSettings` | 5 | Réglages hors des plages admises : aucune seringue n'est conforme. Prime sur toute lecture, car des réglages corrompus ne doivent jamais laisser passer une seringue |
 
 Les valeurs sont stables : elles seront journalisées dans la clé `cause` de l'alarme `alarm.syringe` ([vocabulaire](../event-vocabulary.md)).
 
@@ -57,8 +58,9 @@ Le diamètre d'un modèle différent n'est contrôlé qu'une fois la seringue en
 ## Avant le démarrage et pendant la perfusion
 
 - **Avant le démarrage**, l'appelant appelle `classify()` avec les réglages du modèle choisi et refuse la demande si une cause est rendue. La cause est consignée avec le refus.
-- **Pendant la perfusion**, un `SyringeMonitor` est construit au démarrage, avec les mêmes réglages. À chaque période, il classe les lectures. Une cause qui persiste `confirmation` devient l'**alarme** : l'appelant arrête la perfusion en appliquant `DangerDetected` à la [machine à états](state-machine.md), déclenche l'alarme de priorité haute et journalise la cause. L'alarme est verrouillée, et c'est la **première** cause confirmée qui reste signalée ; une seconde cause qui s'y ajoute ne l'écrase pas.
-- Une autre cause, ou une lecture conforme, **remet la confirmation à zéro** : seule une cause qui persiste est confirmée.
+- **Pendant la perfusion**, un `SyringeMonitor` est construit au démarrage, avec les mêmes réglages. À chaque période, il classe les lectures. Une condition qui persiste `confirmation` devient l'**alarme** : l'appelant arrête la perfusion en appliquant `DangerDetected` à la [machine à états](state-machine.md), déclenche l'alarme de priorité haute et journalise la cause. L'alarme est verrouillée, et c'est la cause lue **à la confirmation** qui reste signalée ; une autre cause ensuite ne l'écrase pas.
+- La durée est comptée **à partir du premier relevé fautif, quelle que soit la cause** : des capteurs qui scintillent, et dont la cause change à chaque période, ne remettent pas la confirmation à zéro. Seule une lecture **conforme** la remet à zéro. Le délai entre la condition et l'alarme est donc au plus de `confirmation` plus une période de la boucle (10 ms, `maxStep` au pire) : avec le plafond de 500 ms, il reste sous la seconde de l'état sûr (SYS-REQ-002).
+- **Pendant la perfusion**, un diamètre qui sort de la tolérance est aussi une condition d'arrêt, bien que SYS-REQ-047 n'exige que le refus de démarrer : un changement de seringue sans arrêt de la pompe fausserait la section, donc le volume délivré par millimètre de course.
 
 ## Défauts
 
@@ -68,9 +70,9 @@ Tout défaut est **verrouillé** et conduit à l'état sûr avec une alarme tech
 | --- | --- | --- |
 | `InvalidParameters` | 1 | Réglages hors des plages admises |
 | `InvalidStep` | 2 | Intervalle négatif ou supérieur à `maxStep` (100 ms) |
-| `SensorUnavailable` | 3 | Berceau ou capture du piston sans lecture : un défaut de capteur n'est pas une seringue en place |
+| `SensorUnavailable` | 3 | Berceau ou capture du piston sans lecture alors qu'une seringue est présente : un défaut de capteur n'est pas une seringue en place |
 
-Un **diamètre absent** n'est pas un défaut : il signale l'absence de seringue (cause `Absent`). Un capteur de diamètre perdu rend donc la même alarme qu'une seringue retirée, ce qui est le sens sûr ; la distinction de ces deux causes viendra avec le capteur retenu (#58).
+Un **diamètre absent** n'est pas un défaut : il signale l'absence de seringue (cause `Absent`), et le silence du berceau et de la capture n'y change rien : sans seringue, ils n'ont rien à lire. Un capteur de diamètre perdu rend donc la même alarme qu'une seringue retirée, ce qui est le sens sûr ; la distinction de ces deux causes viendra avec le capteur retenu (#58).
 
 ## Ressources
 
@@ -85,10 +87,10 @@ Un **diamètre absent** n'est pas un défaut : il signale l'absence de seringue 
 | Critère (IEC 62304 §5.5.4) | Couverture par les tests |
 | --- | --- |
 | Valeurs et limites | Chaque borne de chaque réglage, admise puis refusée d'un cran ; tolérance égale au diamètre refusée ; diamètre mesuré à la tolérance exacte admis, un micromètre au-delà refusé, de part et d'autre |
-| Classement | Chaque cause seule ; priorité de chaque cause sur les suivantes ; absente avec berceau et capture quelconques ; seringue conforme |
-| Confirmation | Seringue conforme 10 s : rien ; cause qui persiste 90 ms puis 100 ms ; pointe interrompue par une lecture conforme ; deux causes successives de 90 ms ; confirmation nulle |
+| Classement | Chaque cause seule ; priorité de chaque cause sur les suivantes ; absente avec berceau et capture quelconques ; réglages refusés, qui prévalent même sur une seringue absente ; seringue conforme |
+| Confirmation | Seringue conforme 10 s : rien ; cause qui persiste 90 ms puis 100 ms ; pointe interrompue par une lecture conforme ; deux causes successives qui totalisent 100 ms ; causes qui alternent à chaque période ; confirmation nulle |
 | Alarme verrouillée | Lectures conformes ou autres causes après l'alarme : la première cause reste signalée |
-| Défauts | Réglages refusés, berceau ou capture muets (verrouillés, alarme précédente conservée), intervalles nul et maximal admis, négatif et trop long refusés |
+| Défauts | Réglages refusés, berceau ou capture muets avec une seringue (verrouillés, alarme précédente conservée), mais pas sans seringue, intervalles nul et maximal admis, négatif et trop long refusés |
 | Couverture structurelle | 100 % des régions et des branches visés, sans exclusion (tâche CI `coverage`) |
 
 La vérification en boucle fermée avec le [modèle physique](../development/simulator.md) (seringue mal placée, piston libéré, seringue retirée) accompagne l'intégration dans la commande simulée.

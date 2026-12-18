@@ -80,6 +80,17 @@ void classification(Expectations& t) {
     t.expect(!classify(healthy(), settings()),
              "seringue en place, capturée, au bon diamètre : rien");
 
+    for (const SyringeSettings& refused :
+         {SyringeSettings{.diameter = 0, .tolerance = 0, .confirmation = 0ms},
+          SyringeSettings{.diameter = 16'500, .tolerance = 0, .confirmation = 0ms},
+          SyringeSettings{.diameter = 16'500, .tolerance = 500, .confirmation = 501ms}}) {
+        t.expect(is(classify(healthy(), refused), SyringeCause::InvalidSettings),
+                 "réglages refusés : aucune seringue n'est conforme, même celle qui l'est");
+        SyringeReadings none;
+        t.expect(is(classify(none, refused), SyringeCause::InvalidSettings),
+                 "réglages refusés prime sur l'absence de seringue");
+    }
+
     SyringeReadings absent = healthy();
     absent.diameter.reset();
     t.expect(is(classify(absent, settings()), SyringeCause::Absent), "aucun diamètre : absente");
@@ -164,7 +175,8 @@ void confirmation(Expectations& t) {
                  "la seconde pointe atteint 100 ms : alarme de seringue mal placée");
     }
     {
-        // Une autre cause repart de zéro.
+        // La durée court quelle que soit la cause : la cause signalée est celle de la
+        // confirmation.
         SyringeMonitor monitor{settings()};
         for (int i = 0; i < 10; ++i) {
             static_cast<void>(monitor.update(10ms, false, true, 16'500));
@@ -172,10 +184,20 @@ void confirmation(Expectations& t) {
         for (int i = 0; i < 10; ++i) {
             static_cast<void>(monitor.update(10ms, true, false, 16'500));
         }
-        t.expect(!monitor.alarm(), "deux causes de 90 ms chacune : aucune ne se confirme");
-        static_cast<void>(monitor.update(10ms, true, false, 16'500));
         t.expect(monitor.alarm() == SyringeCause::PlungerNotCaptured,
-                 "la seconde cause atteint 100 ms : piston non capturé");
+                 "90 ms de seringue mal placée, puis 100 ms de piston libéré : alarme");
+    }
+    {
+        // Capteurs qui scintillent : des causes qui alternent à chaque période se confirment.
+        SyringeMonitor monitor{settings()};
+        for (int i = 0; i < 10; ++i) {
+            static_cast<void>(i % 2 == 0 ? monitor.update(10ms, true, true, std::nullopt)
+                                         : monitor.update(10ms, false, true, 16'500));
+        }
+        t.expect(!monitor.alarm(), "scintillement entre absente et mal placée : 90 ms, rien");
+        static_cast<void>(monitor.update(10ms, true, true, std::nullopt));
+        t.expect(monitor.alarm() == SyringeCause::Absent,
+                 "le scintillement atteint 100 ms : alarme, cause lue à la confirmation");
     }
     {
         // Confirmation nulle : alarme à la première lecture fautive.
@@ -203,10 +225,18 @@ void faults(Expectations& t) {
     {
         SyringeMonitor monitor{{.diameter = 16'500, .tolerance = 500, .confirmation = 0ms}};
         static_cast<void>(monitor.update(10ms, true, true, std::nullopt));
-        const SyringeVerdict lost = monitor.update(10ms, std::nullopt, true, std::nullopt);
+        const SyringeVerdict lost = monitor.update(10ms, std::nullopt, true, 16'500);
         t.expect(lost.alarm == SyringeCause::Absent &&
                      lost.fault == SyringeFault::SensorUnavailable,
                  "défaut après une alarme : l'alarme reste signalée");
+    }
+    {
+        // Sans seringue, le silence du berceau et de la capture n'est pas un défaut : absente.
+        SyringeMonitor monitor{{.diameter = 16'500, .tolerance = 500, .confirmation = 0ms}};
+        const SyringeVerdict verdict =
+            monitor.update(10ms, std::nullopt, std::nullopt, std::nullopt);
+        t.expect(verdict.alarm == SyringeCause::Absent && !verdict.fault,
+                 "aucun diamètre, capteurs muets : seringue absente, pas de défaut");
     }
     for (const auto elapsed : {0ms, 100ms}) {
         SyringeMonitor monitor{settings()};

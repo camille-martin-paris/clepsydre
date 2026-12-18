@@ -25,8 +25,8 @@ export namespace clepsydre::control {
 struct SyringeSettings {
     std::uint32_t diameter = 0;  // diamètre extérieur attendu du corps, en micromètres
     std::uint32_t tolerance = 0; // écart admis, en micromètres, de part et d'autre
-    // Durée pendant laquelle une même cause doit persister avant l'alarme : filtre une lecture
-    // isolée d'un capteur mécanique. Le délai de l'état sûr (SYS-REQ-002) est de 1 s.
+    // Durée pendant laquelle une cause, quelle qu'elle soit, doit persister avant l'alarme : filtre
+    // une lecture isolée d'un capteur mécanique. Le délai de l'état sûr (SYS-REQ-002) est de 1 s.
     std::chrono::milliseconds confirmation{};
 };
 
@@ -47,18 +47,21 @@ struct SyringeReadings {
                                            // sans seringue
 };
 
-// Cause d'un refus de démarrer ou d'une alarme, dans l'ordre où elles sont reconnues. Les valeurs
-// sont stables : elles seront journalisées.
+// Cause d'un refus de démarrer ou d'une alarme. Elles sont reconnues dans l'ordre de leurs valeurs,
+// sauf InvalidSettings, qui prime sur toute lecture. Les valeurs sont stables : elles seront
+// journalisées.
 enum class SyringeCause : std::uint8_t {
     Absent = 1,             // aucun diamètre mesuré : pas de seringue dans le berceau
     Misplaced = 2,          // seringue présente mais corps non tenu par le berceau
     PlungerNotCaptured = 3, // piston non capturé par le pousseur
     ModelMismatch = 4,      // diamètre mesuré différent du modèle choisi
+    InvalidSettings = 5,    // réglages du modèle hors des plages admises : aucune seringue n'est
+                            // conforme
 };
 
 // Cause qui interdit la perfusion, ou rien si la seringue est en place, capturée et conforme au
-// modèle. À l'état de repos de la pompe, avant de démarrer, c'est le contrôle de SYS-REQ-006 et de
-// SYS-REQ-047 ; des seuils refusés interdisent toute perfusion.
+// modèle. Avant de démarrer, c'est le contrôle de SYS-REQ-006 et de SYS-REQ-047. Des réglages hors
+// des plages admises interdisent toute perfusion (InvalidSettings), avant toute lecture.
 [[nodiscard]] std::optional<SyringeCause> classify(const SyringeReadings& readings,
                                                    const SyringeSettings& settings) noexcept;
 
@@ -84,7 +87,9 @@ public:
 
     // À appeler à chaque période, avec l'intervalle écoulé depuis l'appel précédent et les lectures
     // du berceau, de la capture du piston et du diamètre. Le berceau et la capture sont absents si
-    // leur capteur ne rend rien ; un diamètre absent signale l'absence de seringue.
+    // leur capteur ne rend rien, ce qui est un défaut tant qu'une seringue est présente ; un
+    // diamètre absent signale l'absence de seringue, et le silence des deux autres capteurs ne
+    // compte alors pas.
     [[nodiscard]] SyringeVerdict update(std::chrono::milliseconds elapsed,
                                         std::optional<bool> seated, std::optional<bool> captured,
                                         std::optional<std::uint32_t> diameter) noexcept;
@@ -103,8 +108,8 @@ private:
     SyringeSettings settings_;
     std::optional<SyringeCause> alarm_;
     std::optional<SyringeFault> fault_;
-    std::optional<SyringeCause> pending_;    // cause en cours de confirmation
-    std::chrono::milliseconds pendingFor_{}; // durée pendant laquelle elle persiste
+    std::optional<std::chrono::milliseconds>
+        since_; // durée écoulée depuis le premier relevé fautif
 };
 
 } // namespace clepsydre::control
