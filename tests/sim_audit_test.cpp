@@ -341,6 +341,25 @@ void lineSupervision(Expectations& t) {
                  "motif affiché au soignant");
     }
 
+    {
+        // Reprise après une pause : la seringue est contrôlée comme au démarrage ; l'état reste en
+        // pause, sans alarme.
+        std::ostringstream out;
+        sim::Console console{out};
+        for (const std::string_view line :
+             {"programmer 25 20", "demarrer", "avance 30s", "pause", "avance 1s", "berceau absente",
+              "avance 1s", "demarrer"}) {
+            static_cast<void>(console.execute(line));
+        }
+        const std::vector<sim::StoredEvent> events = console.audit().events();
+        const auto refusal = firstEvent(events, "therapy.resume", 'F');
+        t.expect(refusal && refusal->detail.ends_with("refus=syringe cause=1"),
+                 "reprise refusée : seringue absente, avec sa cause");
+        t.expect(console.execute("verifie etat-commande = 9") == sim::Console::Outcome::ok &&
+                     !firstEvent(events, "alarm.syringe.raise", 'E'),
+                 "la pompe reste en pause, sans alarme");
+    }
+
     struct Fault {
         std::string_view line;
         std::string_view cause;

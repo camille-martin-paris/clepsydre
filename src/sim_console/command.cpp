@@ -747,9 +747,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
             Detail cause;
             cause.add("cause", static_cast<std::uint64_t>(*occlusion.fault));
             danger(AlarmCondition::Technical, keys, Action::FaultOcclusionMonitor, cause);
-            drive_.reset();
-            monitor_.reset();
-            setStepRate(0.0);
+            halt();
             return;
         }
         if (occlusion.occlusion) {
@@ -797,9 +795,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
         Detail cause;
         cause.add("cause", static_cast<std::uint64_t>(*command.fault));
         danger(AlarmCondition::Technical, keys, Action::FaultDrive, cause);
-        drive_.reset();
-        monitor_.reset();
-        setStepRate(0.0);
+        halt();
         return;
     }
     setStepRate(static_cast<double>(command.steps));
@@ -825,9 +821,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
         Detail keys;
         keys.add("priority", audit::priorityName(audit::Priority::High)).add("unit", "delivery");
         danger(AlarmCondition::Technical, keys, std::nullopt, Detail{});
-        drive_.reset();
-        monitor_.reset();
-        setStepRate(0.0);
+        halt();
         break;
     }
     }
