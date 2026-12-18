@@ -53,8 +53,8 @@ void names(Expectations& t) {
         t.expect(find(action->name).value_or(ActionSpec{}).name == action->name,
                  "action retrouvée par son nom");
     }
-    t.expect(seen.size() == vocabularySize, "121 actions distinctes");
-    t.expect(vocabularySize == 121, "49 actions et 18 conditions d'alarme à 4 étapes");
+    t.expect(seen.size() == vocabularySize, "123 actions distinctes");
+    t.expect(vocabularySize == 123, "51 actions et 18 conditions d'alarme à 4 étapes");
     t.expect(!at(vocabularySize).has_value(), "au-delà du vocabulaire : rien");
     t.expect(!find("diagnostic libre").has_value(), "texte de diagnostic hors du vocabulaire");
     t.expect(!find("alarm.occlusion").has_value(), "alarme sans étape hors du vocabulaire");

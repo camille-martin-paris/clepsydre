@@ -56,6 +56,8 @@ constexpr std::array<ActionSpec, actionCount> actions{
     act("safety.out-of-service", RiskControl, executed, both, "SW-REQ-001", "RISK-012"),
     act("fault.drive", RiskControl, executed, command, "SYS-REQ-002", "RISK-012"),
     act("fault.occlusion-monitor", RiskControl, executed, command, "SYS-REQ-002", "RISK-005"),
+    act("fault.air-monitor", RiskControl, executed, command, "SYS-REQ-002", "RISK-004"),
+    act("fault.syringe-monitor", RiskControl, executed, command, "SYS-REQ-002", "RISK-003"),
     act("fault.state-machine", RiskControl, executed, command, "SW-REQ-001", "RISK-012"),
     act("fault.self-test", RiskControl, executed, both, "SW-REQ-011", "RISK-012"),
     act("fault.channel-mismatch", RiskControl, executed, both, "SW-REQ-013", "RISK-001"),

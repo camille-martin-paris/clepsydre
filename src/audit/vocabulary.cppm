@@ -106,6 +106,8 @@ enum class Action : std::uint8_t {
     SafetyOutOfService,
     FaultDrive,
     FaultOcclusionMonitor,
+    FaultAirMonitor,
+    FaultSyringeMonitor,
     FaultStateMachine,
     FaultSelfTest,
     FaultChannelMismatch,
@@ -139,7 +141,7 @@ enum class Action : std::uint8_t {
     JournalCrossCheck,
 };
 
-inline constexpr std::size_t actionCount = 49;
+inline constexpr std::size_t actionCount = 51;
 
 // Conditions d'alarme, dans l'ordre du catalogue de la spécification.
 enum class AlarmCondition : std::uint8_t {

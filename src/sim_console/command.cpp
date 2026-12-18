@@ -122,6 +122,50 @@ control::OcclusionSettings occlusionSettings(const SyringeModel& syringe) {
                 static_cast<std::uint32_t>(std::lround(1.25 * 4.0 * breakaway * perNewton * 1e6))};
 }
 
+// Réglages de la seringue choisie : le diamètre extérieur du modèle de la liste vérifiée, à
+// 0,5 mm près, ce que le banc établirait pour chaque modèle (#73).
+control::SyringeSettings syringeSettings(const SyringeModel& syringe) {
+    return {.diameter = static_cast<std::uint32_t>(std::lround(syringe.outerDiameter.si() * 1e6)),
+            .tolerance = 500,
+            .confirmation = std::chrono::milliseconds{100}};
+}
+
+// Lectures du berceau, de la capture du piston et du diamètre, telles que le logiciel les voit.
+control::SyringeReadings syringeReadings(const SyringePump& pump) {
+    const auto diameter = pump.measuredSyringeDiameter();
+    return {.seated = pump.syringeSeated(),
+            .captured = pump.plungerCaptured(),
+            .diameter =
+                diameter
+                    ? std::optional{static_cast<std::uint32_t>(std::lround(diameter->si() * 1e6))}
+                    : std::nullopt};
+}
+
+std::string_view syringeCauseName(control::SyringeCause cause) {
+    switch (cause) {
+    case control::SyringeCause::Absent:
+        return "seringue absente";
+    case control::SyringeCause::Misplaced:
+        return "seringue mal placée";
+    case control::SyringeCause::PlungerNotCaptured:
+        return "piston non capturé";
+    case control::SyringeCause::ModelMismatch:
+        return "diamètre différent du modèle choisi";
+    case control::SyringeCause::InvalidSettings:
+        break;
+    }
+    return "réglages du modèle de seringue refusés";
+}
+
+// Volume chassé par le pousseur depuis la fin du rattrapage, en nanolitres, déduit des pas
+// demandés : la section du modèle fois la course (SYS-REQ-007, volume d'air).
+std::uint64_t pushedVolume(const control::Drive& drive, const SyringeModel& syringe) {
+    const control::DriveMechanism mechanism = driveMechanism();
+    const std::uint64_t nanometres =
+        drive.trackedSteps() * mechanism.screwLeadNanometres / mechanism.stepsPerRevolution;
+    return nanometres * syringeDrive(syringe).strokeVolume / 1'000'000;
+}
+
 // Volume utile et débit maximal du modèle : vitesse maximale du moteur, plafonnée à 200 mL/h.
 control::Syringe controlSyringe(const SyringeModel& syringe) {
     const double perStep =
@@ -273,6 +317,15 @@ Reply Command::refuseState(Action action, std::string_view correlation, std::str
                 std::format("{} refusé(e) dans l'état « {} »", what, stateName(machine_.state()))};
 }
 
+Reply Command::refuseSyringe(Action action, std::string_view correlation,
+                             control::SyringeCause cause, std::string_view what) {
+    Detail detail;
+    detail.add("refus", "syringe").add("cause", static_cast<std::uint64_t>(cause));
+    emit(action, AuditPhase::Failed, audit::operatorActor, Target::Channel, correlation, detail);
+    return {.accepted = false,
+            .message = std::format("{} refusé(e) : {}", what, syringeCauseName(cause))};
+}
+
 Reply Command::selectSyringe(const SyringeModel& syringe, std::chrono::nanoseconds now) {
     now_ = now;
     const audit::Correlation input = recorder_->input();
@@ -349,6 +402,14 @@ Reply Command::start(std::chrono::nanoseconds now) {
     request.add("state", value(from));
     emit(action, AuditPhase::Requested, audit::operatorActor, Target::Channel, input.view(),
          request);
+    // Seringue en place, piston capturé, modèle conforme : sinon, refus sans changer d'état
+    // (SYS-REQ-006, SYS-REQ-047). Hors de l'état prête ou de la pause, le refus d'état prime.
+    if (from == control::State::Ready || resume) {
+        if (const auto cause =
+                control::classify(syringeReadings(*pump_), syringeSettings(syringe_))) {
+            return refuseSyringe(action, input.view(), *cause, resume ? "Reprise" : "Démarrage");
+        }
+    }
     if (apply(control::Event::StartRequested, input.view()).verdict != control::Verdict::Accepted) {
         return refuseState(action, input.view(), resume ? "Reprise" : "Démarrage");
     }
@@ -360,6 +421,8 @@ Reply Command::start(std::chrono::nanoseconds now) {
         drive_ = std::make_unique<control::Drive>(mechanism, drive, pump_->motorSteps());
         monitor_ = std::make_unique<control::OcclusionMonitor>(mechanism, drive, settings,
                                                                settings.defaultThreshold);
+        air_ = std::make_unique<control::AirMonitor>(control::defaultAirSettings, 0);
+        syringeMonitor_ = std::make_unique<control::SyringeMonitor>(syringeSettings(syringe_));
         occlusionSeen_ = false;
     }
     Detail done;
@@ -592,8 +655,15 @@ void Command::release() {
         program_.reset();
     }
     delivery_.reset();
+    halt();
+}
+
+// Fin de la commande du moteur : plus d'entraînement, de surveillance ni de pas.
+void Command::halt() {
     drive_.reset();
     monitor_.reset();
+    air_.reset();
+    syringeMonitor_.reset();
     setStepRate(0.0);
 }
 
@@ -603,6 +673,61 @@ void Command::setStepRate(double stepsPerPeriod) {
 
 control::Volume Command::infused() const noexcept {
     return delivery_ ? delivery_->infused() : control::Volume{};
+}
+
+// Air dans la ligne et seringue (SYS-REQ-007, SYS-REQ-006) : une alarme ou un défaut arrête la
+// perfusion en état sûr. L'air est surveillé aussi en pause, où le volume ne bouge plus mais le
+// temps passe ; la seringue seulement quand le pousseur délivre. Vrai si la pompe a été arrêtée.
+bool Command::superviseLine(control::ActuatorMode mode) {
+    if (air_) {
+        const control::AirVerdict verdict =
+            air_->update(period, pushedVolume(*drive_, syringe_), pump_->airDetected());
+        if (verdict.fault) {
+            Detail keys;
+            keys.add("priority", audit::priorityName(audit::Priority::High))
+                .add("unit", "air-monitor")
+                .add("cause", static_cast<std::uint64_t>(*verdict.fault));
+            Detail cause;
+            cause.add("cause", static_cast<std::uint64_t>(*verdict.fault));
+            danger(AlarmCondition::Technical, keys, Action::FaultAirMonitor, cause);
+            halt();
+            return true;
+        }
+        if (verdict.alarm) {
+            Detail keys;
+            keys.add("priority", audit::priorityName(audit::Priority::High))
+                .add("bubble_ul", air_->bubbleVolume() / 1'000)
+                .add("cumulated_ul", air_->cumulatedVolume() / 1'000);
+            danger(AlarmCondition::Air, keys, std::nullopt, Detail{});
+            halt();
+            return true;
+        }
+    }
+    if (syringeMonitor_ && mode != control::ActuatorMode::None) {
+        const control::SyringeReadings readings = syringeReadings(*pump_);
+        const control::SyringeVerdict verdict =
+            syringeMonitor_->update(period, readings.seated, readings.captured, readings.diameter);
+        if (verdict.fault) {
+            Detail keys;
+            keys.add("priority", audit::priorityName(audit::Priority::High))
+                .add("unit", "syringe-monitor")
+                .add("cause", static_cast<std::uint64_t>(*verdict.fault));
+            Detail cause;
+            cause.add("cause", static_cast<std::uint64_t>(*verdict.fault));
+            danger(AlarmCondition::Technical, keys, Action::FaultSyringeMonitor, cause);
+            halt();
+            return true;
+        }
+        if (verdict.alarm) {
+            Detail keys;
+            keys.add("priority", audit::priorityName(audit::Priority::High))
+                .add("cause", static_cast<std::uint64_t>(*verdict.alarm));
+            danger(AlarmCondition::Syringe, keys, std::nullopt, Detail{});
+            halt();
+            return true;
+        }
+    }
+    return false;
 }
 
 void Command::cycle(std::chrono::nanoseconds now) {
@@ -622,9 +747,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
             Detail cause;
             cause.add("cause", static_cast<std::uint64_t>(*occlusion.fault));
             danger(AlarmCondition::Technical, keys, Action::FaultOcclusionMonitor, cause);
-            drive_.reset();
-            monitor_.reset();
-            setStepRate(0.0);
+            halt();
             return;
         }
         if (occlusion.occlusion) {
@@ -652,6 +775,9 @@ void Command::cycle(std::chrono::nanoseconds now) {
         return;
     }
     const control::ActuatorMode mode = control::actuatorMode(machine_.state());
+    if (superviseLine(mode)) {
+        return;
+    }
     if (mode == control::ActuatorMode::None) {
         // Pause : aucun pas, ni de rattrapage, que l'entraînement poursuivrait malgré une consigne
         // nulle, ni de retard dû. L'entraînement est suspendu tel quel : la commande précédente est
@@ -669,9 +795,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
         Detail cause;
         cause.add("cause", static_cast<std::uint64_t>(*command.fault));
         danger(AlarmCondition::Technical, keys, Action::FaultDrive, cause);
-        drive_.reset();
-        monitor_.reset();
-        setStepRate(0.0);
+        halt();
         return;
     }
     setStepRate(static_cast<double>(command.steps));
@@ -697,9 +821,7 @@ void Command::cycle(std::chrono::nanoseconds now) {
         Detail keys;
         keys.add("priority", audit::priorityName(audit::Priority::High)).add("unit", "delivery");
         danger(AlarmCondition::Technical, keys, std::nullopt, Detail{});
-        drive_.reset();
-        monitor_.reset();
-        setStepRate(0.0);
+        halt();
         break;
     }
     }

@@ -13,10 +13,12 @@ module;
 export module clepsydre.sim.command;
 
 export import clepsydre.audit.recorder;
+export import clepsydre.control.air;
 export import clepsydre.control.drive;
 export import clepsydre.control.infusion;
 export import clepsydre.control.occlusion;
 export import clepsydre.control.state_machine;
+export import clepsydre.control.syringe;
 export import clepsydre.sim.syringe_pump;
 
 // Commande simulée (#136) : un assemblage minimal des unités du logiciel de commande
@@ -28,7 +30,9 @@ export import clepsydre.sim.syringe_pump;
 //   puis exécutée ou échouée (docs/event-vocabulary.md).
 // - La boucle de commande, à chaque période de 10 ms, fait avancer le décompte des volumes,
 //   l'entraînement et le surveillant d'occlusion, qui commandent le moteur. Une occlusion, un
-//   défaut de l'entraînement ou du surveillant placent la pompe en état sûr ; le recul suit.
+//   défaut de l'entraînement ou du surveillant placent la pompe en état sûr ; le recul suit. L'air
+//   dans la ligne (SYS-REQ-007) et la seringue (SYS-REQ-006, SYS-REQ-047) sont surveillés de même ;
+//   la seringue est aussi contrôlée avant le démarrage et la reprise.
 // - Sans horloge temps réel simulée, l'heure civile des événements est « indisponible » ; le temps
 //   monotone depuis le démarrage est en tête du détail.
 
@@ -106,6 +110,10 @@ private:
     void reportLosses();
     control::Transition apply(control::Event event, std::string_view correlation);
     Reply refuseState(audit::Action action, std::string_view correlation, std::string_view what);
+    Reply refuseSyringe(audit::Action action, std::string_view correlation,
+                        control::SyringeCause cause, std::string_view what);
+    bool superviseLine(control::ActuatorMode mode);
+    void halt();
     void danger(audit::AlarmCondition condition, const audit::Detail& alarmKeys,
                 std::optional<audit::Action> fault, const audit::Detail& faultKeys);
     void raise(audit::AlarmCondition condition, const audit::Correlation& correlation,
@@ -127,6 +135,8 @@ private:
     std::unique_ptr<control::Delivery> delivery_;
     std::unique_ptr<control::Drive> drive_;
     std::unique_ptr<control::OcclusionMonitor> monitor_;
+    std::unique_ptr<control::AirMonitor> air_;
+    std::unique_ptr<control::SyringeMonitor> syringeMonitor_;
     std::optional<audit::Correlation> bolusInput_; // demande du bolus en cours
     std::optional<audit::Correlation> condition_;  // condition de l'alarme en cours
     std::optional<audit::AlarmCondition> alarm_;   // alarme en cours, close à l'acquittement

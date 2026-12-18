@@ -200,6 +200,8 @@ La console tient le rôle du banc et du soignant. Elle reproduit deux câblages 
 | `pilote-emballe.txt` | Pilote emballé : 2,8 mL en 10 s ; arrêt par le retrait de la validation |
 | `coupure-alimentation.txt` | Bascule sur batterie sans interruption ; perte totale, coupure imminente puis arrêt ; pas de reprise au retour du secteur |
 | `air.txt` | Bulle de 60 µL vue par le détecteur, puis délivrée au patient |
+| `air-commande.txt` | Bulle de 60 µL pendant une perfusion de la commande simulée : alarme d'air et état sûr à 50 µL d'air, avant le patient ; journal d'audit cohérent |
+| `seringue-commande.txt` | Démarrage refusé pour chaque cause (seringue absente, mal placée, piston libéré, diamètre décalé), puis piston libéré en perfusion : état sûr, moteur arrêté ; journal d'audit cohérent |
 | `seringue-mal-placee.txt` | Seringue entraînée par le pousseur sans délivrer ; seul le berceau le révèle |
 | `seance-auditee.txt` | Séance de la commande simulée : programmation refusée puis acceptée, perfusion, bolus au-delà de la limite souple refusé puis confirmé, occlusion, état sûr, acquittement ; journal d'audit cohérent, dans le vocabulaire |
 
@@ -268,16 +270,18 @@ La commande simulée ([`command.cppm`](../../src/sim_console/command.cppm), [#13
 | Commande | Effet | Événements d'audit |
 | --- | --- | --- |
 | `programmer <mL/h> <mL>` | Programmation en débit continu, validée contre les limites du médicament d'exemple et de la seringue | `therapy.program` : demandée, puis exécutée ou échouée (`refus=validation`, `refus=state`) |
-| `demarrer` | Démarrage, ou reprise après une pause | `therapy.start` ou `therapy.resume` |
+| `demarrer` | Démarrage, ou reprise après une pause ; refusé sans changer d'état si la seringue est absente, mal placée, si le piston est libéré ou si le diamètre mesuré diffère du modèle choisi (SYS-REQ-006, SYS-REQ-047) | `therapy.start` ou `therapy.resume` : demandée, puis exécutée ou échouée (`refus=state`, `refus=syringe` avec `cause`) |
 | `pause`, `arret` | Pause, arrêt | `therapy.pause`, `therapy.stop` ; `therapy.bolus-end` si un bolus est interrompu |
 | `bolus <mL> <mL/h> [confirme]` | Bolus ; au-delà de la limite souple, `confirme` est exigé (SYS-REQ-012) | `therapy.bolus` : demandée, confirmée au-delà de la limite souple, exécutée ou échouée (`refus=timeout` sans confirmation) ; `therapy.bolus-end` à la fin |
 | `acquitter` | Acquitte l'état sûr, ou l'alarme en cours (fin de perfusion, reprise après réinitialisation) | `safety.safe-state-acknowledge` ou `alarm.<condition>.acknowledge`, puis `alarm.<condition>.clear` |
 | `seringue 10\|20\|50` | Choix d'une seringue de la liste, à l'arrêt seulement | `syringe.select` |
 | `audit [evenements]` | Compteurs, verdict du lecteur de mddlog pour chaque flux et chaque registre, notes de frontière ; avec `evenements`, les événements relus | — |
 
-Toutes les 10 ms du temps simulé, la boucle de commande fait avancer le décompte, l'entraînement et le surveillant d'occlusion. Elle enregistre ce qu'elle constate :
+Toutes les 10 ms du temps simulé, la boucle de commande fait avancer le décompte, l'entraînement, le surveillant d'occlusion, le moniteur d'air et le moniteur de seringue. Elle enregistre ce qu'elle constate :
 - **occlusion** : `alarm.occlusion.raise`, puis `safety.safe-state`, corrélés à la condition (`cond-<m>`) ; le pousseur recule ensuite de la course calculée ;
-- **défaut** de l'entraînement ou du surveillant : `fault.drive` ou `fault.occlusion-monitor`, `alarm.technical.raise`, `safety.safe-state` ;
+- **air dans la ligne** ([conception](../design/air-detection.md)) : `alarm.air.raise` avec `bubble_ul` et `cumulated_ul`, puis `safety.safe-state`. Le volume d'air est celui que le pousseur chasse pendant que le détecteur voit de l'air, déduit des pas demandés ; le moniteur est actif aussi en pause ;
+- **seringue** ([conception](../design/syringe-detection.md)) : seringue retirée ou mal placée, piston libéré ou diamètre différent du modèle, 100 ms de suite pendant que le pousseur délivre : `alarm.syringe.raise` avec `cause`, puis `safety.safe-state` ;
+- **défaut** de l'entraînement, du surveillant d'occlusion, du moniteur d'air ou du moniteur de seringue : `fault.drive`, `fault.occlusion-monitor`, `fault.air-monitor` ou `fault.syringe-monitor`, `alarm.technical.raise`, `safety.safe-state` ;
 - **fin de perfusion** : `therapy.end`, `alarm.infusion-end.raise` ;
 - **coupure imminente** : `device.power-fail` ;
 - **démarrage** : `device.boot` ; après une perte totale d'alimentation pendant une perfusion, `alarm.reset-recovery.raise` (SYS-REQ-038).

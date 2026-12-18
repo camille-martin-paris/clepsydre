@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Contributeurs du projet Clepsydre
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Scénario de démonstration du simulateur : clepsydre-sim examples/sim/<fichier>.txt
+# Les vérifications portent sur le modèle, avec ses paramètres d'exemple non mesurés ;
+# elles ne vérifient aucune exigence de la pompe.
+
+# Seringue et commande simulée (#28, SYS-REQ-006, SYS-REQ-047) : la commande refuse de démarrer
+# si la seringue est absente, mal placée, si le piston est libéré ou si le diamètre mesuré
+# diffère du modèle choisi, sans changer d'état ; en perfusion, la même condition arrête le
+# moteur et place la pompe en état sûr.
+programmer 25 20
+berceau absente
+demarrer
+berceau mal-placee
+demarrer
+berceau en-place
+piston libere
+demarrer
+piston capture
+capteur diametre decale 2
+demarrer
+verifie etat-commande = 4
+capteur diametre normal
+demarrer
+verifie etat-commande = 6
+avance 30s
+# Piston libéré en perfusion : la commande arrête le moteur en moins de 1 s (SYS-REQ-002).
+piston libere
+avance 1s
+verifie etat-commande = 11
+verifie moteur = non
+acquitter
+verifie etat-commande = 2
+piston capture
+audit evenements
+verifie audit-coherent = oui
+verifie audit-hors-vocabulaire = 0
+verifie audit-pertes = 0
+verifie audit-refus = 0

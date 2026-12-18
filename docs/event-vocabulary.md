@@ -204,6 +204,7 @@ Valeurs :
 - `cause` de `therapy.bolus-end` : `volume` (bolus délivré), `pause`, `stop`, `end` (volume à perfuser atteint pendant le bolus), `syringe-empty`, `safety` (état sûr ou mise hors service, sur `DangerDetected` ou `FatalFault`) ; de `therapy.purge-end` : `volume`, `stop`, `line` (condition de ligne perdue), `safety`.
 - `therapy.bolus-end` et `therapy.purge-end` portent la corrélation de la demande qu'ils terminent (`input-<m>` du bolus ou de la purge) et `delivered_ul`, le volume effectivement délivré. Avec `cause=safety`, `cond` donne la condition qui a provoqué l'état sûr ou la mise hors service. Ils sont enregistrés avant `safety.safe-state` ou `safety.out-of-service`.
 - `therapy.end` : `cause` vaut `volume` ou `syringe-empty`, `next` vaut `stop` ou `kvo` (SYS-REQ-032).
+- `refus` d'un échec de `therapy.start` ou `therapy.resume` : `state` (état non admis, avec `state`) ou `syringe` (seringue absente, mal placée, piston non capturé ou modèle différent, avec `cause` : [causes](design/syringe-detection.md#classement-des-lectures)). Le refus pour la seringue ne change pas d'état et ne déclenche pas d'alarme : l'alarme `alarm.syringe` est celle de la perfusion en cours (SYS-REQ-006).
 - La reprise après une pause (`therapy.resume`) est distincte du démarrage, bien que la machine à états reçoive le même `StartRequested`. L'historique (SYS-REQ-037) doit les distinguer.
 
 **Exemple : bolus au-delà de la limite souple** (scénario 2 de #48). Le soignant demande le bolus (R, `soft=above`), confirme spécifiquement (C), la machine à états l'admet (E). Sans confirmation, le bolus échoue (F, `refus=timeout`) et rien n'est délivré. L'issue #42 citait `alarm.bolus-limit` : le dépassement d'une limite souple n'est pas une condition d'alarme du catalogue, mais une phase de confirmation de `therapy.bolus`. Le dépassement d'une limite dure est un refus (`refus=validation`).
@@ -228,8 +229,8 @@ Conditions, d'après le [catalogue des alarmes](requirements/requirements-specif
 | `<condition>` | Condition | Exigence | Risque | Clés de la condition |
 | --- | --- | --- | --- | --- |
 | `occlusion` | Occlusion aval | SYS-REQ-008 | RISK-005 | `force_mn` |
-| `air` | Air dans la ligne | SYS-REQ-007 | RISK-004 | `bubble_ul`, `cumulated_ul` |
-| `syringe` | Seringue absente ou mal positionnée, piston non capturé | SYS-REQ-006 | RISK-003 | `cause` |
+| `air` | Air dans la ligne | SYS-REQ-007 | RISK-004 | `bubble_ul`, `cumulated_ul` : volumes d'air de la bulle en cours et cumulé sur la fenêtre, en microlitres ([conception](design/air-detection.md)) |
+| `syringe` | Seringue absente ou mal positionnée, piston non capturé, ou diamètre différent du modèle | SYS-REQ-006 | RISK-003 | `cause` : [causes](design/syringe-detection.md#classement-des-lectures) |
 | `syringe-empty` | Seringue vide | SYS-REQ-032 | RISK-002 | |
 | `actuator-idle` | Actionneur inactif | SYS-REQ-004 | RISK-002 | |
 | `supervision` | Écart ou vitesse hors borne détectés par le canal de sécurité | SYS-REQ-001 | RISK-001 | `expected_ul`, `measured_ul` |
@@ -261,13 +262,15 @@ Catégorie : maîtrise du risque. Cible : `pump-<série>`, ou `pump-<série>/cha
 | `safety.out-of-service` | E | C, S | SW-REQ-001 | RISK-012 | `state`, `cause` |
 | `fault.drive` | E | C | SYS-REQ-002 | RISK-012 | `cause` : [défauts de l'entraînement](design/drive.md#défauts) |
 | `fault.occlusion-monitor` | E | C | SYS-REQ-002 | RISK-005 | `cause` : [défauts du surveillant](design/occlusion.md#défauts) |
+| `fault.air-monitor` | E | C | SYS-REQ-002 | RISK-004 | `cause` : [défauts du moniteur d'air](design/air-detection.md#défauts) |
+| `fault.syringe-monitor` | E | C | SYS-REQ-002 | RISK-003 | `cause` : [défauts du moniteur de seringue](design/syringe-detection.md#défauts) |
 | `fault.state-machine` | E | C | SW-REQ-001 | RISK-012 | `state`, `event` : valeurs reçues, même invalides |
 | `fault.self-test` | E | C, S | SW-REQ-011 | RISK-012 | `test` : [liste des tests](#tests) |
 | `fault.channel-mismatch` | E | C, S | SW-REQ-013 | RISK-001 | `field` |
 | `link.loss` | E | C, S | SYS-REQ-053 | RISK-012 | `cause` : `silence`, `transport`, `boot`, `version` |
 
 - `cause` de `safety.safe-state` et `safety.out-of-service` donne l'action qui l'a provoqué : `cause=alarm.occlusion`, `cause=fault.drive`, `cause=link.loss`… La corrélation est celle de la condition.
-- Les valeurs des défauts de l'entraînement et du surveillant d'occlusion se recouvrent (`ForceUnavailable` vaut 4 pour l'un, 3 pour l'autre) : c'est pourquoi ils ont chacun leur action.
+- Les valeurs des défauts de l'entraînement, du surveillant d'occlusion, du moniteur d'air et du moniteur de seringue se recouvrent (`ForceUnavailable` vaut 4 pour l'un, 3 pour l'autre ; `DetectorUnavailable` et `SensorUnavailable` valent 3) : c'est pourquoi ils ont chacun leur action.
 
 ### Cycle de vie
 

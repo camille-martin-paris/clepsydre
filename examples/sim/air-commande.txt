@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Contributeurs du projet Clepsydre
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Scénario de démonstration du simulateur : clepsydre-sim examples/sim/<fichier>.txt
+# Les vérifications portent sur le modèle, avec ses paramètres d'exemple non mesurés ;
+# elles ne vérifient aucune exigence de la pompe.
+
+# Air dans la ligne pendant une perfusion de la commande simulée (#28, SYS-REQ-007) : bulle de
+# 60 µL à 25 mL/h. Le détecteur la voit à 100 µL de la seringue ; la commande compte le volume que
+# le pousseur chasse pendant qu'il voit de l'air, et arrête la perfusion à 50 µL, bien avant que
+# la bulle n'atteigne le patient, 1 mL de ligne plus loin.
+programmer 25 20
+demarrer
+avance 1min
+verifie etat-commande = 6
+air 60
+avance 1min
+verifie etat-commande = 11
+verifie moteur = non
+verifie air = 0
+acquitter
+verifie etat-commande = 2
+audit evenements
+verifie audit-coherent = oui
+verifie audit-hors-vocabulaire = 0
+verifie audit-pertes = 0
+verifie audit-refus = 0

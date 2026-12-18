@@ -24,9 +24,9 @@ La persistance, la transmission entre les processeurs et l'ancrage ne sont pas i
 ## Vocabulaire
 
 `clepsydre.audit.vocabulary` décrit chaque action par un `ActionSpec` : nom, catégorie, phases admises, producteurs, exigence et risque.
-- Les **49 actions** hors alarmes sont les valeurs de l'énumération `Action`, dans l'ordre du document.
+- Les **51 actions** hors alarmes sont les valeurs de l'énumération `Action`, dans l'ordre du document.
 - Les **72 actions d'alarme** naissent du produit des 18 conditions (`AlarmCondition`) et des 4 étapes (`AlarmStep`). Leurs noms, `alarm.<condition>.<étape>`, sont composés à la compilation dans une mémoire statique.
-- `spec()` rend la description d'une action, `at()` celle de rang donné, pour parcourir les 121 actions, et `find()` celle d'un nom. Une valeur hors des énumérations, un rang au-delà du vocabulaire ou un nom inconnu ne rendent rien.
+- `spec()` rend la description d'une action, `at()` celle de rang donné, pour parcourir les 123 actions, et `find()` celle d'un nom. Une valeur hors des énumérations, un rang au-delà du vocabulaire ou un nom inconnu ne rendent rien.
 
 Les phases et les producteurs sont des ensembles de bits (`PhaseSet`, `ProducerSet`), interrogés par `contains()`.
 
@@ -71,7 +71,7 @@ Sinon, l'événement est admis (`Admitted`), avec la séquence attribuée par md
 
 | Critère (IEC 62304 §5.5.4) | Couverture par les tests |
 | --- | --- |
-| Concordance avec le vocabulaire | [`audit_vocabulary_doc_test`](../../tests/audit_vocabulary_doc_test.cpp) relit les tableaux de `event-vocabulary.md` et compare les 121 actions : catégorie, phases, producteurs, exigence, risque ; chaque référence existe dans le registre. Une contre-épreuve sur une copie altérée du document fait échouer le test |
+| Concordance avec le vocabulaire | [`audit_vocabulary_doc_test`](../../tests/audit_vocabulary_doc_test.cpp) relit les tableaux de `event-vocabulary.md` et compare les 123 actions : catégorie, phases, producteurs, exigence, risque ; chaque référence existe dans le registre. Une contre-épreuve sur une copie altérée du document fait échouer le test |
 | Flux de contrôle | [`audit_vocabulary_test`](../../tests/audit_vocabulary_test.cpp) : noms uniques, sans le préfixe réservé `mddlog.`, ordre des alarmes, recherche par nom. [`audit_recorder_test`](../../tests/audit_recorder_test.cpp) : chaque issue de `record()`, chaque cible, identifiants composés |
 | Traitement des défauts | Valeurs hors énumération, numéro de série et producteur invalides, acteur accentué, détail trop long seul ou avec le temps monotone, anneau plein sans écrasement, refus comptés |
 | Conditions aux limites | Entier de 64 bits le plus grand, zéro, numéro de série de 32 et de 33 caractères, 64 événements admis puis le 65ᵉ refusé |
